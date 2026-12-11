@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+#
+# HomeServerUI One-Line Installer
+# curl -fsSL https://raw.githubusercontent.com/homeserver-ui/homeserver-ui/main/build/install.sh | sudo bash
+#
+set -euo pipefail
+
+# Configuration
+BINARY_NAME="homeserver-ui"
+INSTALL_DIR="/usr/local/bin"
+CONFIG_DIR="/etc/homeserver-ui"
+DATA_DIR="/var/lib/homeserver-ui"
+SERVICE_NAME="homeserver-ui"
+DEFAULT_PORT="4500"  # Changed from 8080 to 4500
+GITHUB_API="https://api.github.com"
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+log_info()  { echo -e "${BLUE}[INFO]${NC} $*"; }
+log_ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+log_warn()  { echo -e "${YELLOW}[WARN]${NC} $*"; }
+log_err()   { echo -e "${RED}[ERR]${NC} $*" >&2; }
+
+# Detect Architecture
+detect_arch() {
+    local arch
+    arch=$(uname -m)
+    case "$arch" in
+        armv7l|armv7)    echo "armv7" ;;
+        aarch64|armv8)   echo "arm64" ;;
+        x86_64|amd64)    echo "amd64" ;;
+        i386|i686)       echo "386" ;;
+        *)               log_err "Unsupported architecture: $arch"; exit 1 ;;
+    esac
+}
+
+# Detect OS
+detect_os() { echo "linux"; }
+
+# Get Latest Version (from GitHub release or fallback)
+get_latest_version() {
+    local version
+    version=$(curl -fsSL "${GITHUB_API}/repos/homeserver-ui/homeserver-ui/releases/latest" 2>/dev/null | \
+        grep '"tag_name"' | sed -E 's/.*"tag_name": "([^"]+)".*/\1/' || true)
+    if [ -z "$version" ]; then
+        log_warn "Could not fetch latest release from GitHub, falling back to 'v1.0.0'"
+        version="v1.0.0"
+    fi
+    echo "$version"
+}
+
+# Download Binary
+download_binary() {
+    local arch="$1" version="$2"
+    local os
+    os=$(detect_os)
+    local filename="${BINARY_NAME}-${os}-${arch}"
+    local url="https://github.com/homeserver-ui/homeserver-ui/releases/download/${version}/${filename}"
+
+    log_info "Downloading ${BINARY_NAME} ${version} for ${os}/${arch}..."
+    curl -fsSL -o "/tmp/${BINARY_NAME}" "${url}" || {
+        log_err "Failed to download from ${url}"
+        log_info "Attempting to build from source..."
+        build_from_source "$arch"
+    }
+    chmod +x "/tmp/${BINARY_NAME}"
+}
+
+# Build from Source (fallback)
+build_from_source() {
+    local arch="$1"
+    if ! command -v go &>/dev/null; then
+        log_err "Go is not installed and binary download failed. Cannot build from source."
+        exit 1
+    fi
+    log_info "Building ${BINARY_NAME} from source for ${arch}..."
+    local tmpdir
+    tmpdir=$(mktemp -d)
+    git clone --depth 1 "https://github.com/homeserver-ui/homeserver-ui.git" "${tmpdir}" 2>/dev/null || {
+        log_err "Failed to clone repository."
+        exit 1
+    }
+    cd "${tmpdir}"
+    case "$arch" in
+        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;;
+    esac
+    cd - >/dev/null
+    rm -rf "${tmpdir}"
+}
+
+# Install Binary
+install_binary() {
+    log_info "Installing ${BINARY_NAME} to ${INSTALL_DIR}/..."
+    install -D -m 0755 "/tmp/${BINARY_NAME}" "${INSTALL_DIR}/${BINARY_NAME}"
+    rm -f "/tmp/${BINARY_NAME}"
+    log_ok "${BINARY_NAME} installed to ${INSTALL_DIR}/${BINARY_NAME}"
+}
+
+# Create Directories
+create_dirs() {
+    log_info "Creating configuration and data directories..."
+    mkdir -p "${CONFIG_DIR}"
+    mkdir -p "${DATA_DIR}"
+    chmod 0755 "${CONFIG_DIR}" "${DATA_DIR}"
+}
+
+# Create Default Config with port 4500
+create_config() {
+    local port="$1"
+    local config_file="${CONFIG_DIR}/config.json"
+    # Read the port from config if not provided, default to 4500
+    if [ -z "$port" ]; then
+        port="4500"
+    fi
+    if [ ! -f "${config_file}" ]; then
+        log_info "Creating default configuration at ${config_file}..."
+        cat > "${config_file}" <<EOF
+{
+  "version": "1.0.0",
+  "server": {
+    "host": "0.0.0.0",
+    "port": ${port},
+    "read_timeout": 30,
+    "write_timeout": 30,
+    "idle_timeout": 120
+  },
+  "auth": {
+    "session_timeout": 86400,
+    "require_sudo": true,
+    "default_port": "4500"
+  },
+  "ui": {
+    "title": "HomeServerUI",
+    "accent_color": "#3b82f6",
+    "dark_mode": true
+  },
+  "docker": {
+    "enabled": true,
+    "host": "unix:///var/run/docker.sock"
+  },
+  "features": {
+    "metrics": true,
+    "packages": true,
+    "files": true,
+    "disks": true,
+    "users": true,
+    "docker": true
+  }
+}
+EOF
+        chmod 0640 "${config_file}"
+        log_ok "Default configuration created."
+    else
+        log_warn "Configuration already exists at ${config_file}, skipping."
+    fi
+}
+
+# Create Systemd Service
+create_systemd_service() {
+    local port="$1"
+    local service_file="/etc/systemd/system/${SERVICE_NAME}.service"
+    log_info "Creating systemd service at ${service_file}..."
+    cat > "${service_file}" <<EOF
+[Unit]
+Description=HomeServerUI - Lightweight Linux Home Server Management Web UI
+After=network.target docker.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=${INSTALL_DIR}/${BINARY_NAME} --config ${CONFIG_DIR}/config.json
+Restart=always
+RestartSec=5
+WorkingDirectory=${DATA_DIR}
+Environment=HOMESERVER_UI_PORT=${port}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable "${SERVICE_NAME}"
+    systemctl start "${SERVICE_NAME}"
+    log_ok "Systemd service created, enabled, and started."
+}
+
+# Uninstall
+uninstall() {
+    log_warn "Uninstalling ${BINARY_NAME}..."
+    systemctl stop "${SERVICE_NAME}" 2>/dev/null || true
+    systemctl disable "${SERVICE_NAME}" 2>/dev/null || true
+    rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
+    systemctl daemon-reload
+    rm -f "${INSTALL_DIR}/${BINARY_NAME}"
+    rm -rf "${CONFIG_DIR}"
+    rm -rf "${DATA_DIR}"
+    log_ok "${BINARY_NAME} uninstalled successfully."
+}
+
+# Get Local IP
+get_local_ip() {
+    ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -v '127.0.0.1' | head -1 || echo "localhost"
+}
+
+# Main
+main() {
+    local arch version port=""
+
+    # Parse arguments
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --uninstall)
+                uninstall
+                exit 0
+                ;;
+            --port)
+                port="$2"
+                shift 2
+                ;;
+            --help|-h)
+                echo "Usage: $0 [--port PORT] [--uninstall] [--help]"
+                echo ""
+                echo "Options:"
+                echo "  --port PORT    Set the listening port (default: ${DEFAULT_PORT})"
+                echo "  --uninstall    Remove HomeServerUI completely"
+                echo "  --help         Show this help message"
+                exit 0
+                ;;
+            *)
+                log_err "Unknown option: $1"
+                exit 1
+                ;;
+        esac
+    done
+
+    # Must run as root
+    if [[ $EUID -ne 0 ]]; then
+        log_err "This installer must be run as root (use sudo)."
+        exit 1
+    fi
+
+    arch=$(detect_arch)
+    log_info "Detected architecture: ${arch}"
+
+    if [[ -n "${port:-}" ]]; then
+        # Validate port
+        if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+            log_err "Invalid port: $port"
+            exit 1
+        fi
+    else
+        port="${DEFAULT_PORT}"
+        log_info "No port specified, using default: ${port}"
+    fi
+
+    version=$(get_latest_version)
+    log_info "Latest version: ${version}"
+
+    download_binary "$arch" "$version"
+    install_binary
+    create_dirs
+    create_config "$port"
+    create_systemd_service "$port"
+
+    local ip
+    ip=$(get_local_ip)
+    echo ""
+    echo "============================================================"
+    log_ok "HomeServerUI installed successfully!"
+    echo ""
+    echo "  Access URL: http://${ip}:${port}"
+    echo "  Config:     ${CONFIG_DIR}/config.json"
+    echo "  Service:    systemctl status ${SERVICE_NAME}"
+    echo "  Logs:       journalctl -u ${SERVICE_NAME} -f"
+    echo ""
+    echo "============================================================"
+}
+
+main "$@"
