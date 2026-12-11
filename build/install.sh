@@ -110,6 +110,13 @@ download_binary() {
 # Build from Source (fallback)
 build_from_source() {
     local arch="$1"
+
+    if ! command -v npm &>/dev/null; then
+        log_err "Source build requires Node.js/npm to compile frontend assets."
+        log_err "Install Node.js and retry, or use a published release binary."
+        exit 1
+    fi
+
     if ! command -v go &>/dev/null; then
         log_info "Go not installed. Installing Go..."
         install_go "$arch"
@@ -123,6 +130,10 @@ build_from_source() {
         exit 1
     }
     cd "${tmpdir}"
+
+    log_info "Building frontend assets for embed..."
+    (cd web && npm ci && npm run build)
+
     case "$arch" in
         armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
         arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
