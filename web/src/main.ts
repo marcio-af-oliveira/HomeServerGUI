@@ -2,16 +2,16 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import App from './App.vue'
 import { useThemeStore } from './store/theme'
-import { useRouter } from './router'
+import router from './router'
 
 const app = createApp(App)
 
 app.use(createPinia())
+app.use(router)
 app.mount('#app')
 
 // Initialize theme from persisted storage
 const themeStore = useThemeStore()
-const router = useRouter()
 themeStore.initializeFromStorage()
 // Apply saved theme CSS variables
 document.documentElement.style.setProperty('--accent-color', themeStore.accentColor)
