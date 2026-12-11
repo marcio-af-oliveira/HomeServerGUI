@@ -33,6 +33,6 @@ theme and look consistent. Mind the licence of any non-Lucide icon.
 ## Included icons
 
 arrow-down, arrow-up, clock, container, cpu, download, file, folder,
-hard-drive, layout-dashboard, memory-stick, menu, monitor, moon, network,
-package, panel-left-close, panel-left-open, server, settings, sun, terminal,
-users, x
+hard-drive, layout-dashboard, lock, log-out, memory-stick, menu, monitor, moon,
+network, package, panel-left-close, panel-left-open, server, settings, sun,
+terminal, user, users, x

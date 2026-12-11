@@ -6,7 +6,7 @@
         class="icon-btn"
         title="Parent directory"
         aria-label="Go to parent directory"
-        :disabled="currentPath === '/'"
+        :disabled="currentPath === rootPath"
         @click="load(parentPath)"
       >
         <Icon name="arrow-up" :size="18" />
@@ -91,8 +91,10 @@ import axios from 'axios'
 import Icon from './Icon.vue'
 import { formatBytes } from '../utils/format'
 
-const currentPath = ref('/')
-const pathInput = ref('/')
+const currentPath = ref('')
+const pathInput = ref('')
+// Top of what this user may browse: "/" for admins, the home directory otherwise.
+const rootPath = ref('')
 const items = ref([])
 const loading = ref(false)
 const error = ref('')
@@ -121,9 +123,10 @@ async function load(path) {
   loading.value = true
   error.value = ''
   try {
-    const { data } = await axios.get('/api/files/browse', { params: { path: path || '/' } })
+    const { data } = await axios.get('/api/files/browse', { params: { path: path || undefined } })
     currentPath.value = data.path
     pathInput.value = data.path
+    if (!rootPath.value) rootPath.value = data.path
     items.value = data.items ?? []
   } catch (e) {
     items.value = []
@@ -133,5 +136,5 @@ async function load(path) {
   }
 }
 
-onMounted(() => load('/'))
+onMounted(() => load(''))
 </script>

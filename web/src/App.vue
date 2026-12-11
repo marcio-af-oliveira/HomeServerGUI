@@ -1,5 +1,6 @@
 <template>
-  <div class="min-h-screen bg-background text-foreground">
+  <router-view v-if="ready && route.meta.public" />
+  <div v-else-if="ready" class="min-h-screen bg-background text-foreground">
     <a
       href="#main"
       class="sr-only rounded-md bg-primary px-3 py-2 text-white focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50"
@@ -17,7 +18,7 @@
         <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">HomeServerUI</span>
       </div>
 
-      <SidebarNav :items="navItems" :collapsed="ui.collapsed" />
+      <SidebarNav :items="visibleNav" :collapsed="ui.collapsed" />
 
       <div class="border-t border-border p-2">
         <button
@@ -59,7 +60,7 @@
             <Icon name="x" :size="20" />
           </button>
         </div>
-        <SidebarNav :items="navItems" @navigate="closeDrawer" />
+        <SidebarNav :items="visibleNav" @navigate="closeDrawer" />
       </aside>
     </div>
 
@@ -95,9 +96,34 @@
           >
             <Icon :name="themeStore.darkMode ? 'moon' : 'sun'" :size="18" />
           </button>
-          <router-link to="/settings" class="icon-btn" title="Settings" aria-label="Settings">
+          <router-link
+            v-if="auth.isAdmin"
+            to="/settings"
+            class="icon-btn"
+            title="Settings"
+            aria-label="Settings"
+          >
             <Icon name="settings" :size="18" />
           </router-link>
+
+          <div class="ml-2 flex items-center gap-2 border-l border-border pl-3">
+            <span class="hidden items-center gap-1.5 text-sm sm:flex" :title="roleTitle">
+              <Icon name="user" :size="16" class="text-muted-foreground" />
+              <span class="max-w-[10rem] truncate font-medium">{{ auth.user?.username }}</span>
+              <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                {{ auth.isAdmin ? 'Admin' : 'User' }}
+              </span>
+            </span>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Sign out"
+              aria-label="Sign out"
+              @click="signOut"
+            >
+              <Icon name="log-out" :size="18" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -114,16 +140,36 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Icon from './components/Icon.vue'
 import SidebarNav from './components/SidebarNav.vue'
 import { navItems } from './nav'
+import { useAuthStore } from './store/auth'
 import { useThemeStore } from './store/theme'
 import { useUiStore } from './store/ui'
 
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 const themeStore = useThemeStore()
 const ui = useUiStore()
+
+// Render nothing until the first navigation (and its auth check) has finished.
+const ready = ref(false)
+router.isReady().then(() => {
+  ready.value = true
+})
+
+const visibleNav = computed(() => navItems.filter((item) => !item.admin || auth.isAdmin))
+const roleTitle = computed(() =>
+  auth.isAdmin ? 'Administrator (root or sudo/wheel/admin group)' : 'Standard user (files limited to home directory)'
+)
+
+const signOut = async () => {
+  ui.mobileOpen = false
+  await auth.logout()
+  router.replace({ name: 'login' })
+}
 
 const menuButton = ref(null)
 const closeButton = ref(null)
