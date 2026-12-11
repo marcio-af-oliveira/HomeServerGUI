@@ -22,8 +22,7 @@ import (
 	"homeserver-ui/internal/users"
 )
 
-//go:embed web/dist/index.html
-var fs embed.FS
+
 )
 
 // Server represents the HTTP server.
@@ -187,7 +186,7 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// serveFrontend serves the embedded SPA frontend using the embed FS.
+// // serveFrontend serves the frontend file manually
 func (s *Server) serveFrontend(w http.ResponseWriter, r *http.Request) {
 	// Serve static assets from embed.FS
 	path := r.URL.Path
