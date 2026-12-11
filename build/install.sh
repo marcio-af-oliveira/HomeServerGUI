@@ -253,6 +253,17 @@ uninstall() {
     log_ok "${BINARY_NAME} uninstalled successfully."
 }
 
+# Login verifies Linux passwords through the PAM unix_chkpwd helper (needed for
+# yescrypt hashes, the default on Debian 12 / Raspberry Pi OS Bookworm).
+check_auth_helper() {
+    local p
+    for p in /usr/sbin/unix_chkpwd /sbin/unix_chkpwd /usr/bin/unix_chkpwd /bin/unix_chkpwd /usr/lib/unix_chkpwd; do
+        [[ -x "$p" ]] && return 0
+    done
+    log_warn "unix_chkpwd not found: only MD5/SHA-256/SHA-512 password hashes can be verified (needs openssl)."
+    log_warn "On Debian/Ubuntu/Raspberry Pi OS install it with: apt-get install libpam-modules-bin"
+}
+
 # Get Local IP
 get_local_ip() {
     ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -v '127.0.0.1' | head -1 || echo "localhost"
@@ -327,6 +338,7 @@ main() {
     install_binary
     create_dirs
     create_config "$port"
+    check_auth_helper
     create_systemd_service "$port"
 
     local ip

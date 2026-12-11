@@ -27,6 +27,24 @@ func NewFileManager(pinnedPath string) *FileManager {
 	return &FileManager{root: "/", pinnedPath: pinnedPath, pinned: []string{}}
 }
 
+// Scoped returns a manager confined to root (symlinks in root are resolved).
+// It has no pinned-path persistence of its own.
+func (m *FileManager) Scoped(root string) (*FileManager, error) {
+	resolved, err := filepath.EvalSymlinks(filepath.Clean(root))
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(resolved) {
+		return nil, fmt.Errorf("root must be absolute")
+	}
+	return &FileManager{root: resolved, pinned: []string{}}, nil
+}
+
+// Root returns the directory this manager is confined to.
+func (m *FileManager) Root() string {
+	return m.root
+}
+
 // Browse lists entries for a directory path.
 func (m *FileManager) Browse(path string) (map[string]interface{}, error) {
 	clean, err := m.resolvePath(path, false)

@@ -1,19 +1,38 @@
 package auth
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"os/user"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
+
+// validUsername matches POSIX-portable login names (as accepted by useradd).
+var validUsername = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,31}\$?$`)
+
+// maxPasswordLen bounds the password size handed to the verifier.
+const maxPasswordLen = 1024
+
+// helperPaths are the usual locations of the PAM unix_chkpwd helper.
+var helperPaths = []string{
+	"/usr/sbin/unix_chkpwd",
+	"/sbin/unix_chkpwd",
+	"/usr/bin/unix_chkpwd",
+	"/bin/unix_chkpwd",
+	"/usr/lib/unix_chkpwd",
+}
 
 // ErrInvalidCredentials is returned when username or password is incorrect.
 var ErrInvalidCredentials = errors.New("invalid credentials")
@@ -53,27 +72,71 @@ func NewVerifier() *Verifier {
 	}
 }
 
-// Authenticate verifies a username/password combination against /etc/shadow.
-// It also checks that the user has sudo/root privileges (UID 0 or in sudo group).
+// Identity describes a verified Linux account and the role derived from it.
+type Identity struct {
+	Username string
+	UID      int
+	GID      int
+	Home     string
+	// Admin is true for root and members of the sudo, wheel or admin groups.
+	Admin bool
+}
+
+// Authenticate verifies a username/password combination against the host's
+// Linux account database. Any valid, unlocked, unexpired account passes;
+// use Identity to find out which role it gets.
 func (v *Verifier) Authenticate(username, password string) error {
+	if !validUsername.MatchString(username) || password == "" ||
+		len(password) > maxPasswordLen || strings.ContainsRune(password, 0) {
+		return ErrInvalidCredentials
+	}
+
 	entry, err := v.getShadowEntry(username)
 	if err != nil {
 		return ErrInvalidCredentials
 	}
 
-	if entry.Password == "" || entry.Password == "!" || entry.Password == "*" {
+	if entry.Password == "" || strings.HasPrefix(entry.Password, "!") || strings.HasPrefix(entry.Password, "*") {
+		return ErrAccountDisabled
+	}
+	if accountExpired(entry) {
 		return ErrAccountDisabled
 	}
 
-	if !v.verifyPassword(password, entry.Password) {
+	if !v.verifyPassword(username, password, entry.Password) {
 		return ErrInvalidCredentials
 	}
 
-	if !v.hasSudoAccess(username) {
-		return ErrInsufficientPrivileges
-	}
-
 	return nil
+}
+
+// Identity resolves the account details and role of an already authenticated user.
+func (v *Verifier) Identity(username string) (*Identity, error) {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return nil, err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	return &Identity{
+		Username: u.Username,
+		UID:      uid,
+		GID:      gid,
+		Home:     u.HomeDir,
+		Admin:    v.hasSudoAccess(username),
+	}, nil
+}
+
+// accountExpired reports whether the shadow account-expiry date has passed.
+func accountExpired(e *shadowEntry) bool {
+	if e.Expire == "" {
+		return false
+	}
+	days, err := strconv.ParseInt(e.Expire, 10, 64)
+	if err != nil || days < 0 {
+		return false
+	}
+	return time.Now().Unix()/86400 >= days
 }
 
 // getShadowEntry reads the shadow entry for the given username.
@@ -90,6 +153,9 @@ func (v *Verifier) getShadowEntry(username string) (*shadowEntry, error) {
 			continue
 		}
 		if parts[0] == username {
+			for len(parts) < 9 {
+				parts = append(parts, "")
+			}
 			return &shadowEntry{
 				Username: parts[0],
 				Password: parts[1],
@@ -107,45 +173,93 @@ func (v *Verifier) getShadowEntry(username string) (*shadowEntry, error) {
 	return nil, fmt.Errorf("user %s not found in shadow", username)
 }
 
-// verifyPassword checks a plaintext password against a crypt(3) hash.
-// Supports MD5 ($1$), SHA-256 ($5$), and SHA-512 ($6$) crypt formats.
-// Uses openssl passwd for hash computation.
-func (v *Verifier) verifyPassword(password, hash string) bool {
-	salt, rounds := v.extractSalt(hash)
+// verifyPassword checks a plaintext password for a user. It prefers the PAM
+// unix_chkpwd helper (handles every hash type the system supports, including
+// yescrypt, the default on Debian 12 / Raspberry Pi OS Bookworm) and falls
+// back to openssl for the older MD5/SHA-256/SHA-512 crypt formats.
+// The password is only ever passed over stdin, never on a command line.
+func (v *Verifier) verifyPassword(username, password, hash string) bool {
+	if helper := findHelper(); helper != "" {
+		return runHelper(helper, username, password)
+	}
+	return verifyWithOpenSSL(password, hash)
+}
+
+func findHelper() string {
+	for _, p := range helperPaths {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
+
+// runHelper invokes `unix_chkpwd <user> nonull` with the NUL-terminated
+// password on stdin. Exit status 0 means the password is correct.
+func runHelper(helper, username, password string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, helper, username, "nonull")
+	cmd.Stdin = bytes.NewReader(append([]byte(password), 0))
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
+	if err == nil {
+		return true
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		// 1 and 7 (PAM_AUTH_ERR) are the normal "wrong password" results.
+		if code := exitErr.ExitCode(); code != 1 && code != 7 {
+			log.Printf("auth: %s exited with status %d: %s", helper, code, strings.TrimSpace(stderr.String()))
+		}
+		return false
+	}
+	log.Printf("auth: could not run %s: %v", helper, err)
+	return false
+}
+
+// verifyWithOpenSSL is the fallback when unix_chkpwd is unavailable. It cannot
+// verify yescrypt ($y$) hashes.
+func verifyWithOpenSSL(password, hash string) bool {
+	salt, rounds := extractSalt(hash)
 	if salt == "" {
 		return false
 	}
 
-	var cmd *exec.Cmd
-	if strings.HasPrefix(hash, "$6$") {
-		if rounds > 0 {
-			cmd = exec.Command("openssl", "passwd", "-6", "-rounds", strconv.Itoa(rounds), "-salt", salt, password)
-		} else {
-			cmd = exec.Command("openssl", "passwd", "-6", "-salt", salt, password)
-		}
-	} else if strings.HasPrefix(hash, "$5$") {
-		if rounds > 0 {
-			cmd = exec.Command("openssl", "passwd", "-5", "-rounds", strconv.Itoa(rounds), "-salt", salt, password)
-		} else {
-			cmd = exec.Command("openssl", "passwd", "-5", "-salt", salt, password)
-		}
-	} else if strings.HasPrefix(hash, "$1$") {
-		cmd = exec.Command("openssl", "passwd", "-1", "-salt", salt, password)
-	} else {
+	var flag string
+	switch {
+	case strings.HasPrefix(hash, "$6$"):
+		flag = "-6"
+	case strings.HasPrefix(hash, "$5$"):
+		flag = "-5"
+	case strings.HasPrefix(hash, "$1$"):
+		flag = "-1"
+	default:
+		log.Printf("auth: unsupported password hash type and no unix_chkpwd helper installed")
 		return false
 	}
+	if rounds > 0 {
+		salt = "rounds=" + strconv.Itoa(rounds) + "$" + salt
+	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "openssl", "passwd", flag, "-salt", salt, "-stdin")
+	cmd.Stdin = strings.NewReader(password + "\n")
 	output, err := cmd.Output()
 	if err != nil {
 		return false
 	}
 
-	computed := strings.TrimSpace(string(output))
-	return subtleCompare(computed, hash)
+	return subtleCompare(strings.TrimSpace(string(output)), hash)
 }
 
 // extractSalt parses the salt and optional rounds from a crypt(3) hash.
-func (v *Verifier) extractSalt(hash string) (string, int) {
+func extractSalt(hash string) (string, int) {
 	parts := strings.Split(hash, "$")
 	if len(parts) < 3 {
 		return "", 0
@@ -245,9 +359,12 @@ func (v *Verifier) isUserInGroup(username, groupName string) bool {
 type Session struct {
 	TokenID   string    `json:"-"`
 	Username  string    `json:"username"`
+	UID       int       `json:"uid"`
+	Home      string    `json:"home"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
-	IsSudoer  bool      `json:"is_sudoer"`
+	// IsSudoer marks an administrator (root or sudo/wheel/admin group member).
+	IsSudoer bool `json:"is_sudoer"`
 }
 
 // SessionManager manages user sessions in memory with thread safety.
@@ -257,34 +374,46 @@ type SessionManager struct {
 	mu       sync.Mutex
 }
 
-// NewSessionManager creates a new session manager.
+// NewSessionManager creates a new session manager. A non-positive timeout
+// falls back to 24 hours so sessions never expire instantly.
 func NewSessionManager(timeout time.Duration) *SessionManager {
+	if timeout <= 0 {
+		timeout = 24 * time.Hour
+	}
 	return &SessionManager{
 		sessions: make(map[string]*Session),
 		timeout:  timeout,
 	}
 }
 
-// Create creates a new session for the given username.
-func (m *SessionManager) Create(username string, isSudoer bool) *Session {
+// Create creates a new session for a verified identity. It returns nil if a
+// secure token cannot be generated.
+func (m *SessionManager) Create(id *Identity) *Session {
+	token, err := newSessionToken()
+	if err != nil {
+		return nil
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	now := time.Now()
-	token, err := newSessionToken()
-	if err != nil {
-		// In practice this should never fail on Linux with a working kernel RNG.
-		token = fmt.Sprintf("fallback-%s-%d", username, now.UnixNano())
+	for t, s := range m.sessions {
+		if now.After(s.ExpiresAt) {
+			delete(m.sessions, t)
+		}
 	}
 
 	sess := &Session{
 		TokenID:   token,
-		Username:  username,
+		Username:  id.Username,
+		UID:       id.UID,
+		Home:      id.Home,
 		ExpiresAt: now.Add(m.timeout),
 		CreatedAt: now,
-		IsSudoer:  isSudoer,
+		IsSudoer:  id.Admin,
 	}
-	m.sessions[sess.Token()] = sess
+	m.sessions[token] = sess
 	return sess
 }
 

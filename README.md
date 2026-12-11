@@ -69,10 +69,14 @@ The frontend is embedded into the Go binary during build. Node.js is required on
 
 ## Security
 
-- Authentication against host Linux credentials (`/etc/shadow`)
-- HTTP-only, secure session cookies
-- Only users with sudo/root privileges can log in
-- All system operations require authenticated session
+- Authentication against host Linux credentials (`/etc/shadow`, verified through the PAM `unix_chkpwd` helper, so yescrypt hashes work; falls back to `openssl` for older hash types)
+- Any Linux user with a valid, unlocked account can sign in. Role comes from the account:
+  - **Administrator** (root or member of `sudo`/`wheel`/`admin`): dashboard, files (full access), users, settings and every management API
+  - **Standard user**: dashboard and read-only access to their own home directory
+- All API routes except login require an authenticated session; management routes require the administrator role
+- HTTP-only, SameSite=Strict session cookies (marked Secure when served over HTTPS)
+- Failed logins are rate limited per client address
+- The server runs as root so it can verify passwords and manage the system; keep it on a trusted network or behind an HTTPS reverse proxy, since the built-in server speaks plain HTTP
 
 ## License
 

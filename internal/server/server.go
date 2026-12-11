@@ -83,63 +83,68 @@ func New(cfg *config.Config) (*Server, error) {
 func (s *Server) Start(addr string) error {
 	mux := http.NewServeMux()
 
-	// Auth routes
+	// authed: any logged-in Linux user. admin: root or sudo/wheel/admin members.
+	authed := s.requireAuth
+	admin := func(h http.HandlerFunc) http.HandlerFunc { return s.requireAuth(s.requireAdmin(h)) }
+
+	// Auth routes (public)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/auth/logout", s.handleLogout)
 	mux.HandleFunc("/api/auth/me", s.handleMe)
 
 	// Metrics routes
-	mux.HandleFunc("/api/metrics", s.handleMetrics)
-	mux.HandleFunc("/api/metrics/stream", s.handleMetricsStream)
+	mux.HandleFunc("/api/metrics", authed(s.handleMetrics))
+	mux.HandleFunc("/api/metrics/stream", authed(s.handleMetricsStream))
 
 	// Package routes
-	mux.HandleFunc("/api/packages", s.handlePackages)
-	mux.HandleFunc("/api/packages/update", s.handlePackagesUpdate)
-	mux.HandleFunc("/api/packages/upgrade", s.handlePackagesUpgrade)
-	mux.HandleFunc("/api/packages/search", s.handlePackagesSearch)
-	mux.HandleFunc("/api/packages/updates", s.handlePackagesUpdates)
+	mux.HandleFunc("/api/packages", admin(s.handlePackages))
+	mux.HandleFunc("/api/packages/update", admin(s.handlePackagesUpdate))
+	mux.HandleFunc("/api/packages/upgrade", admin(s.handlePackagesUpgrade))
+	mux.HandleFunc("/api/packages/search", admin(s.handlePackagesSearch))
+	mux.HandleFunc("/api/packages/updates", admin(s.handlePackagesUpdates))
 
-	// File routes
-	mux.HandleFunc("/api/files/browse", s.handleFilesBrowse)
-	mux.HandleFunc("/api/files/read", s.handleFilesRead)
-	mux.HandleFunc("/api/files/write", s.handleFilesWrite)
-	mux.HandleFunc("/api/files/create", s.handleFilesCreate)
-	mux.HandleFunc("/api/files/mkdir", s.handleFilesMkdir)
-	mux.HandleFunc("/api/files/delete", s.handleFilesDelete)
-	mux.HandleFunc("/api/files/rename", s.handleFilesRename)
-	mux.HandleFunc("/api/files/copy", s.handleFilesCopy)
-	mux.HandleFunc("/api/files/chmod", s.handleFilesChmod)
-	mux.HandleFunc("/api/files/chown", s.handleFilesChown)
-	mux.HandleFunc("/api/files/upload", s.handleFilesUpload)
-	mux.HandleFunc("/api/files/download", s.handleFilesDownload)
-	mux.HandleFunc("/api/files/pinned", s.handleFilesPinned)
-	mux.HandleFunc("/api/files/pinned/add", s.handleFilesPinnedAdd)
-	mux.HandleFunc("/api/files/pinned/remove", s.handleFilesPinnedRemove)
+	// File routes: reading is available to every user (non-admins are confined
+	// to their home directory); anything that modifies files is admin-only.
+	mux.HandleFunc("/api/files/browse", authed(s.handleFilesBrowse))
+	mux.HandleFunc("/api/files/read", authed(s.handleFilesRead))
+	mux.HandleFunc("/api/files/write", admin(s.handleFilesWrite))
+	mux.HandleFunc("/api/files/create", admin(s.handleFilesCreate))
+	mux.HandleFunc("/api/files/mkdir", admin(s.handleFilesMkdir))
+	mux.HandleFunc("/api/files/delete", admin(s.handleFilesDelete))
+	mux.HandleFunc("/api/files/rename", admin(s.handleFilesRename))
+	mux.HandleFunc("/api/files/copy", admin(s.handleFilesCopy))
+	mux.HandleFunc("/api/files/chmod", admin(s.handleFilesChmod))
+	mux.HandleFunc("/api/files/chown", admin(s.handleFilesChown))
+	mux.HandleFunc("/api/files/upload", admin(s.handleFilesUpload))
+	mux.HandleFunc("/api/files/download", authed(s.handleFilesDownload))
+	mux.HandleFunc("/api/files/pinned", authed(s.handleFilesPinned))
+	mux.HandleFunc("/api/files/pinned/add", admin(s.handleFilesPinnedAdd))
+	mux.HandleFunc("/api/files/pinned/remove", admin(s.handleFilesPinnedRemove))
 
 	// Disk routes
-	mux.HandleFunc("/api/disks", s.handleDisksList)
-	mux.HandleFunc("/api/disks/usage", s.handleDisksUsage)
-	mux.HandleFunc("/api/disks/mount", s.handleDisksMount)
-	mux.HandleFunc("/api/disks/unmount", s.handleDisksUnmount)
-	mux.HandleFunc("/api/disks/fstab", s.handleDisksFstab)
+	mux.HandleFunc("/api/disks", authed(s.handleDisksList))
+	mux.HandleFunc("/api/disks/usage", authed(s.handleDisksUsage))
+	mux.HandleFunc("/api/disks/mount", admin(s.handleDisksMount))
+	mux.HandleFunc("/api/disks/unmount", admin(s.handleDisksUnmount))
+	mux.HandleFunc("/api/disks/fstab", admin(s.handleDisksFstab))
 
 	// User routes
-	mux.HandleFunc("/api/users", s.handleUsers)
-	mux.HandleFunc("/api/users/groups", s.handleUserGroups)
+	mux.HandleFunc("/api/users", admin(s.handleUsers))
+	mux.HandleFunc("/api/users/groups", admin(s.handleUserGroups))
 
 	// Docker routes
-	mux.HandleFunc("/api/docker/info", s.handleDockerInfo)
-	mux.HandleFunc("/api/docker/containers", s.handleDockerContainers)
-	mux.HandleFunc("/api/docker/containers/start", s.handleDockerStart)
-	mux.HandleFunc("/api/docker/containers/stop", s.handleDockerStop)
-	mux.HandleFunc("/api/docker/containers/restart", s.handleDockerRestart)
-	mux.HandleFunc("/api/docker/containers/logs", s.handleDockerLogs)
+	mux.HandleFunc("/api/docker/info", admin(s.handleDockerInfo))
+	mux.HandleFunc("/api/docker/containers", admin(s.handleDockerContainers))
+	mux.HandleFunc("/api/docker/containers/start", admin(s.handleDockerStart))
+	mux.HandleFunc("/api/docker/containers/stop", admin(s.handleDockerStop))
+	mux.HandleFunc("/api/docker/containers/restart", admin(s.handleDockerRestart))
+	mux.HandleFunc("/api/docker/containers/logs", admin(s.handleDockerLogs))
 
 	// Settings routes
-	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/settings", admin(s.handleSettings))
 
 	// WebSocket
-	mux.HandleFunc("/ws", s.handleWebSocket)
+	mux.HandleFunc("/ws", authed(s.handleWebSocket))
 
 	// Serve frontend (SPA fallback)
 	mux.Handle("/", http.HandlerFunc(s.serveFrontend))
@@ -159,23 +164,55 @@ func (s *Server) Start(addr string) error {
 	return srv.ListenAndServe()
 }
 
-// requireAuth middleware checks for a valid session.
+type sessionCtxKey struct{}
+
+// sessionFrom returns the authenticated session attached by requireAuth.
+func sessionFrom(r *http.Request) *auth.Session {
+	sess, _ := r.Context().Value(sessionCtxKey{}).(*auth.Session)
+	return sess
+}
+
+// requireAuth middleware checks for a valid session and attaches it to the request context.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token := s.getSessionToken(r)
 		if token == "" {
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			writeError(w, http.StatusUnauthorized, "Not authenticated")
 			return
 		}
 		session := s.sessionMgr.Get(token)
 		if session == nil {
-			http.Error(w, "Session expired", http.StatusUnauthorized)
+			writeError(w, http.StatusUnauthorized, "Session expired")
 			return
 		}
-		r.Header.Set("X-User", session.Username)
-		r.Header.Set("X-User-Sudo", fmt.Sprintf("%v", session.IsSudoer))
+		next(w, r.WithContext(context.WithValue(r.Context(), sessionCtxKey{}, session)))
+	}
+}
+
+// requireAdmin must be chained after requireAuth. It only lets administrators
+// (root or sudo/wheel/admin members) through.
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess := sessionFrom(r)
+		if sess == nil || !sess.IsSudoer {
+			writeError(w, http.StatusForbidden, "Administrator privileges required")
+			return
+		}
 		next(w, r)
 	}
+}
+
+// filesFor returns the file manager for the session user: unrestricted for
+// administrators, confined to the home directory for everyone else.
+func (s *Server) filesFor(r *http.Request) (*files.FileManager, error) {
+	sess := sessionFrom(r)
+	if sess == nil {
+		return nil, fmt.Errorf("no session")
+	}
+	if sess.IsSudoer {
+		return s.fileManager, nil
+	}
+	return s.fileManager.Scoped(sess.Home)
 }
 
 func (s *Server) getSessionToken(r *http.Request) string {
@@ -298,17 +335,26 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := s.authVerifier.Authenticate(req.Username, req.Password); err != nil {
+		log.Printf("auth: failed login for %q from %s: %v", req.Username, s.clientIP(r), err)
 		s.recordFailedLogin(r)
-		writeError(w, http.StatusUnauthorized, err.Error())
+		time.Sleep(400 * time.Millisecond)
+		writeError(w, http.StatusUnauthorized, "Invalid username or password")
 		return
 	}
 	s.clearFailedLogin(r)
 
-	session := s.sessionMgr.Create(req.Username, true)
+	identity, err := s.authVerifier.Identity(req.Username)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "Invalid username or password")
+		return
+	}
+
+	session := s.sessionMgr.Create(identity)
 	if session == nil {
 		writeError(w, http.StatusInternalServerError, "Failed to create session")
 		return
 	}
+	log.Printf("auth: %s logged in (admin=%v) from %s", identity.Username, identity.Admin, s.clientIP(r))
 
 	secureCookie := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 
@@ -323,9 +369,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"success": true,
-		"user":    req.Username,
-		"sudo":    true,
+		"success":  true,
+		"user":     identity.Username,
+		"is_admin": identity.Admin,
+		"home":     identity.Home,
 	})
 }
 
@@ -375,7 +422,9 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"authenticated": true,
 		"username":      session.Username,
-		"is_sudoer":     session.IsSudoer,
+		"uid":           session.UID,
+		"home":          session.Home,
+		"is_admin":      session.IsSudoer,
 	})
 }
 
@@ -421,6 +470,9 @@ func (s *Server) handleMetricsStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Streaming not supported")
 		return
 	}
+
+	// A stream outlives the server-wide WriteTimeout, so lift the deadline for it.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	// Send initial snapshot
 	snapshot, _ := s.metricsCollector.Collect()
@@ -549,12 +601,18 @@ func (s *Server) handleFilesBrowse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	path := r.URL.Query().Get("path")
-	if path == "" {
-		path = "/"
+	fm, err := s.filesFor(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "Home directory is not accessible")
+		return
 	}
 
-	response, err := s.fileManager.Browse(path)
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		path = fm.Root()
+	}
+
+	response, err := fm.Browse(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -576,13 +634,20 @@ func (s *Server) handleFilesRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := s.fileManager.ReadFile(path)
+	fm, err := s.filesFor(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "Home directory is not accessible")
+		return
+	}
+
+	data, err := fm.ReadFile(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Write(data)
 }
 
@@ -812,14 +877,21 @@ func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, contentType, err := s.fileManager.DownloadFile(path)
+	fm, err := s.filesFor(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "Home directory is not accessible")
+		return
+	}
+
+	data, contentType, err := fm.DownloadFile(path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filepath.Base(path)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
 	w.Write(data)
 }
 
@@ -830,8 +902,14 @@ func (s *Server) handleFilesPinned(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fm, err := s.filesFor(r)
+	if err != nil {
+		writeError(w, http.StatusForbidden, "Home directory is not accessible")
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"pinned": s.fileManager.GetPinned(),
+		"pinned": fm.GetPinned(),
 	})
 }
 
@@ -1266,13 +1344,10 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+// clientIP returns the TCP peer address. X-Forwarded-For is deliberately not
+// trusted: it is client-controlled and would let an attacker dodge the login
+// rate limit.
 func (s *Server) clientIP(r *http.Request) string {
-	if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
-		parts := strings.Split(xf, ",")
-		if len(parts) > 0 {
-			return strings.TrimSpace(parts[0])
-		}
-	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {
 		return host
