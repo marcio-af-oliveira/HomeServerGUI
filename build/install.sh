@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # HomeServerUI One-Line Installer
-# curl -fsSL https://raw.githubusercontent.com/homeserver-ui/homeserver-ui/main/build/install.sh | sudo bash
+# curl -fsSL https://raw.githubusercontent.com/marcio-af-oliveira/HomeServerGUI/main/build/install.sh | sudo bash
 #
 set -euo pipefail
 
@@ -11,7 +11,7 @@ INSTALL_DIR="/usr/local/bin"
 CONFIG_DIR="/etc/homeserver-ui"
 DATA_DIR="/var/lib/homeserver-ui"
 SERVICE_NAME="homeserver-ui"
-DEFAULT_PORT="4500"  # Changed from 8080 to 4500
+DEFAULT_PORT="4500"
 GITHUB_API="https://api.github.com"
 
 # Colors
@@ -42,11 +42,54 @@ detect_arch() {
 # Detect OS
 detect_os() { echo "linux"; }
 
+# Go installation helper
+install_go() {
+    local arch="$1"
+    log_info "Go is not installed. Installing Go..."
+    
+    # Detect the best Go version to install
+    local go_version="1.22"
+    local go_url=""
+    
+    # Check if apt-get is available (Debian/Ubuntu/Raspberry Pi OS)
+    if command -v apt-get &>/dev/null; then
+        apt-get update -qq 2>/dev/null
+        apt-get install -y -qq golang-go 2>/dev/null && return 0
+    fi
+    
+    # Check if snap is available
+    if command -v snap &>/dev/null; then
+        snap install go --classic 2>/dev/null && return 0
+    }
+    
+    # Manual Go download for ARM
+    local go_tar="go${go_version}.linux-armv6l.tar.gz"
+    if [ "$arch" = "arm64" ]; then
+        local go_tar="go${go_version}.linux-arm64.tar.gz"
+    fi
+    
+    local go_dir="/usr/local/go"
+    if [ -d "$go_dir" ]; then
+        rm -rf "$go_dir"
+    fi
+    
+    cd /tmp
+    curl -fsSL "https://go.dev/$go_tar" -o go.tar.gz && \
+    tar -C /usr/local -xzf go.tar.gz && \
+    export PATH="/usr/local/go/bin:$PATH" && \
+    go version && return 0
+    
+    log_err "Failed to install Go"
+    exit 1
+}
+
 # Get Latest Version (from GitHub release or fallback)
 get_latest_version() {
     local version
-    version=$(curl -fsSL "${GITHUB_API}/repos/homeserver-ui/homeserver-ui/releases/latest" 2>/dev/null | \
-        grep '"tag_name"' | sed -E 's/.*"tag_name": "([^"]+)".*/\1/' || true)
+    # Try to fetch just the tag name, strip any error messages
+    version=$(curl -fsSL "${GITHUB_API}/repos/marcio-af-oliveira/HomeServerGUI/releases/latest" 2>/dev/null | \
+        grep -oP '"tag_name"\s*:\s*"\K[^"]+' || true)
+    
     if [ -z "$version" ]; then
         log_warn "Could not fetch latest release from GitHub, falling back to 'v1.0.0'"
         version="v1.0.0"
@@ -60,7 +103,7 @@ download_binary() {
     local os
     os=$(detect_os)
     local filename="${BINARY_NAME}-${os}-${arch}"
-    local url="https://github.com/homeserver-ui/homeserver-ui/releases/download/${version}/${filename}"
+    local url="https://github.com/marcio-af-oliveira/HomeServerGUI/releases/download/${version}/${filename}"
 
     log_info "Downloading ${BINARY_NAME} ${version} for ${os}/${arch}..."
     curl -fsSL -o "/tmp/${BINARY_NAME}" "${url}" || {
@@ -75,25 +118,20 @@ download_binary() {
 build_from_source() {
     local arch="$1"
     if ! command -v go &>/dev/null; then
-        log_err "Go is not installed and binary download failed. Cannot build from source."
-        exit 1
+        log_info "Go not installed. Installing Go..."
+        install_go "$arch"
     fi
+    
     log_info "Building ${BINARY_NAME} from source for ${arch}..."
     local tmpdir
     tmpdir=$(mktemp -d)
-    git clone --depth 1 "https://github.com/homeserver-ui/homeserver-ui.git" "${tmpdir}" 2>/dev/null || {
+    git clone --depth 1 "https://github.com/marcio-af-oliveira/HomeServerGUI.git" "${tmpdir}" 2>/dev/null || {
         log_err "Failed to clone repository."
         exit 1
     }
     cd "${tmpdir}"
     case "$arch" in
-        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
-        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
-        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
-        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;;
-    esac
-    cd - >/dev/null
-    rm -rf "${tmpdir}"
+        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;;\n    esac\n    cd - >/dev/null\n    rm -rf "${tmpdir}"
 }
 
 # Install Binary
@@ -116,10 +154,6 @@ create_dirs() {
 create_config() {
     local port="$1"
     local config_file="${CONFIG_DIR}/config.json"
-    # Read the port from config if not provided, default to 4500
-    if [ -z "$port" ]; then
-        port="4500"
-    fi
     if [ ! -f "${config_file}" ]; then
         log_info "Creating default configuration at ${config_file}..."
         cat > "${config_file}" <<EOF
@@ -272,7 +306,7 @@ main() {
     local ip
     ip=$(get_local_ip)
     echo ""
-    echo "============================================================"
+    echo "============================================================="
     log_ok "HomeServerUI installed successfully!"
     echo ""
     echo "  Access URL: http://${ip}:${port}"
@@ -280,7 +314,7 @@ main() {
     echo "  Service:    systemctl status ${SERVICE_NAME}"
     echo "  Logs:       journalctl -u ${SERVICE_NAME} -f"
     echo ""
-    echo "============================================================"
+    echo "============================================================="
 }
 
 main "$@"
