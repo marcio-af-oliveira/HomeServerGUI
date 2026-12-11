@@ -2,8 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // Config represents the application configuration.
@@ -25,11 +27,86 @@ type ServerConfig struct {
 	IdleTimeout  int    `json:"idle_timeout"`
 }
 
+// UnmarshalJSON accepts port as either a string or a number.
+func (s *ServerConfig) UnmarshalJSON(data []byte) error {
+	type rawServerConfig struct {
+		Host         string          `json:"host"`
+		Port         json.RawMessage `json:"port"`
+		ReadTimeout  int             `json:"read_timeout"`
+		WriteTimeout int             `json:"write_timeout"`
+		IdleTimeout  int             `json:"idle_timeout"`
+	}
+
+	var raw rawServerConfig
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	port, err := decodeStringOrNumber(raw.Port)
+	if err != nil {
+		return fmt.Errorf("invalid server.port: %w", err)
+	}
+
+	s.Host = raw.Host
+	s.Port = port
+	s.ReadTimeout = raw.ReadTimeout
+	s.WriteTimeout = raw.WriteTimeout
+	s.IdleTimeout = raw.IdleTimeout
+	return nil
+}
+
 // AuthConfig holds authentication settings.
 type AuthConfig struct {
 	SessionTimeout int    `json:"session_timeout"`
 	RequireSudo    bool   `json:"require_sudo"`
 	DefaultPort    string `json:"default_port"`
+}
+
+// UnmarshalJSON accepts default_port as either a string or a number.
+func (a *AuthConfig) UnmarshalJSON(data []byte) error {
+	type rawAuthConfig struct {
+		SessionTimeout int             `json:"session_timeout"`
+		RequireSudo    bool            `json:"require_sudo"`
+		DefaultPort    json.RawMessage `json:"default_port"`
+	}
+
+	var raw rawAuthConfig
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	defaultPort, err := decodeStringOrNumber(raw.DefaultPort)
+	if err != nil {
+		return fmt.Errorf("invalid auth.default_port: %w", err)
+	}
+
+	a.SessionTimeout = raw.SessionTimeout
+	a.RequireSudo = raw.RequireSudo
+	a.DefaultPort = defaultPort
+	return nil
+}
+
+func decodeStringOrNumber(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		return s, nil
+	}
+
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n.String(), nil
+	}
+
+	var i int64
+	if err := json.Unmarshal(raw, &i); err == nil {
+		return strconv.FormatInt(i, 10), nil
+	}
+
+	return "", fmt.Errorf("expected string or number")
 }
 
 // UIConfig holds UI customization settings.

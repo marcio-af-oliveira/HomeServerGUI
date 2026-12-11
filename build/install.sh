@@ -56,7 +56,7 @@ install_go() {
     fi
     
     # Fallback: manual Go download for ARM
-    local go_version="1.22"
+    local go_version="1.24"
     local go_dir="/usr/local/go"
     if [ -d "$go_dir" ]; then
         rm -rf "$go_dir"
@@ -124,10 +124,10 @@ build_from_source() {
     }
     cd "${tmpdir}"
     case "$arch" in
-        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
-        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
-        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
-        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;&
+        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;
+        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;;
     esac
     cd - >/dev/null
     rm -rf "${tmpdir}"
@@ -160,7 +160,7 @@ create_config() {
   "version": "1.0.0",
   "server": {
     "host": "0.0.0.0",
-    "port": ${port},
+        "port": "${port}",
     "read_timeout": 30,
     "write_timeout": 30,
     "idle_timeout": 120
@@ -220,8 +220,13 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
     systemctl enable "${SERVICE_NAME}"
-    systemctl start "${SERVICE_NAME}"
-    log_ok "Systemd service created, enabled, and started."
+    if systemctl is-active --quiet "${SERVICE_NAME}"; then
+        systemctl restart "${SERVICE_NAME}"
+        log_ok "Systemd service restarted with the new binary."
+    else
+        systemctl start "${SERVICE_NAME}"
+        log_ok "Systemd service created, enabled, and started."
+    fi
 }
 
 # Uninstall
