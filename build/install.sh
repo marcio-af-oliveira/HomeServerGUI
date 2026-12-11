@@ -79,9 +79,9 @@ install_go() {
 # Get Latest Version (from GitHub release)
 get_latest_version() {
     local version
-    # Use grep -oP to extract just the tag name
+    # Use grep -oP to extract just the tag name, redirect stderr to suppress warnings
     version=$(curl -fsSL "${GITHUB_API}/repos/marcio-af-oliveira/HomeServerGUI/releases/latest" 2>/dev/null | \
-        grep -oP '"tag_name"\s*:\s*"\K[^"]+' || true)
+        grep -oP ' "tag_name": "\K[^"]+' || true)
     
     if [ -z "$version" ]; then
         log_warn "Could not fetch latest release from GitHub, falling back to 'v1.0.0'"
