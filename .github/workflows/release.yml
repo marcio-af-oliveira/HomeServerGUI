@@ -24,6 +24,9 @@ jobs:
       - name: Download Go module dependencies
         run: go mod download
 
+      - name: Download Go module dependencies (tidy)
+        run: go mod tidy
+
       - name: Build binaries
         run: make build
 
