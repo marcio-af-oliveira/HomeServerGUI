@@ -42,51 +42,44 @@ detect_arch() {
 # Detect OS
 detect_os() { echo "linux"; }
 
-# Go installation helper
+# Install Go if not present
 install_go() {
     local arch="$1"
     log_info "Go is not installed. Installing Go..."
     
-    # Detect the best Go version to install
-    local go_version="1.22"
-    local go_url=""
-    
-    # Check if apt-get is available (Debian/Ubuntu/Raspberry Pi OS)
+    # Try apt-get first (Debian/Ubuntu/Raspberry Pi OS)
     if command -v apt-get &>/dev/null; then
-        apt-get update -qq 2>/dev/null
-        apt-get install -y -qq golang-go 2>/dev/null && return 0
+        if apt-get update -qq 2>/dev/null && apt-get install -y -qq golang-go 2>/dev/null; then
+            log_ok "Go installed via apt-get"
+            return 0
+        fi
     fi
     
-    # Check if snap is available
-    if command -v snap &>/dev/null; then
-        snap install go --classic 2>/dev/null && return 0
-    }
-    
-    # Manual Go download for ARM
-    local go_tar="go${go_version}.linux-armv6l.tar.gz"
-    if [ "$arch" = "arm64" ]; then
-        local go_tar="go${go_version}.linux-arm64.tar.gz"
-    fi
-    
+    # Fallback: manual Go download for ARM
+    local go_version="1.22"
     local go_dir="/usr/local/go"
     if [ -d "$go_dir" ]; then
         rm -rf "$go_dir"
     fi
     
     cd /tmp
-    curl -fsSL "https://go.dev/$go_tar" -o go.tar.gz && \
-    tar -C /usr/local -xzf go.tar.gz && \
-    export PATH="/usr/local/go/bin:$PATH" && \
+    if [ "$arch" = "arm64" ]; then
+        curl -fsSL "https://go.dev/dl/go${go_version}.linux-arm64.tar.gz" -o go.tar.gz
+    else
+        curl -fsSL "https://go.dev/dl/go${go_version}.linux-armv6l.tar.gz" -o go.tar.gz
+    fi
+    tar -C /usr/local -xzf go.tar.gz
+    export PATH="/usr/local/go/bin:$PATH"
     go version && return 0
     
     log_err "Failed to install Go"
     exit 1
 }
 
-# Get Latest Version (from GitHub release or fallback)
+# Get Latest Version (from GitHub release)
 get_latest_version() {
     local version
-    # Try to fetch just the tag name, strip any error messages
+    # Use grep -oP to extract just the tag name
     version=$(curl -fsSL "${GITHUB_API}/repos/marcio-af-oliveira/HomeServerGUI/releases/latest" 2>/dev/null | \
         grep -oP '"tag_name"\s*:\s*"\K[^"]+' || true)
     
@@ -131,7 +124,13 @@ build_from_source() {
     }
     cd "${tmpdir}"
     case "$arch" in
-        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;;\n        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;;\n    esac\n    cd - >/dev/null\n    rm -rf "${tmpdir}"
+        armv7)   CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
+        arm64)   CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
+        amd64)   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o "/tmp/${BINARY_NAME}" ./cmd/homeserver-ui/ ;&
+        *) log_err "Unsupported arch for source build: $arch"; exit 1 ;&
+    esac
+    cd - >/dev/null
+    rm -rf "${tmpdir}"
 }
 
 # Install Binary
