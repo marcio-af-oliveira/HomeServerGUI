@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"homeserver-ui/internal/config"
-	"homeserver-ui/internal/server"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/config"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/server"
 )
 
 // version and buildDate are injected via ldflags at build time.

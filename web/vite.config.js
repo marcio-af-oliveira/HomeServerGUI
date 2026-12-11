@@ -11,7 +11,8 @@ export default defineConfig({
   },
   base: '/',
   build: {
-    outDir: 'dist',
+    outDir: '../internal/server/webdist',
+    emptyOutDir: true,
     assetsDir: 'assets',
     rollupOptions: {
       output: {

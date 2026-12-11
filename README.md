@@ -2,7 +2,7 @@
 
 Lightweight, fast, and responsive Linux Home Server Management Web UI — a modern replacement for heavy tools like Webmin.
 
-[![GitHub](https://img.shields.io/badge/go-1.22+-blue.svg)](https://golang.org/)
+[![GitHub](https://img.shields.io/badge/go-1.24+-blue.svg)](https://golang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Repository: https://github.com/marcio-af-oliveira/HomeServerGUI
@@ -56,6 +56,8 @@ make release
 # Install locally (amd64 only)
 make install
 ```
+
+The frontend is embedded into the Go binary during build. Node.js is required only on the build machine and is not required on target devices.
 
 ## Architecture Support
 

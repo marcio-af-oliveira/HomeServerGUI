@@ -1,29 +1,42 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"io/ioutil"
 	"log"
+	"mime"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"homeserver-ui/internal/auth"
-	"homeserver-ui/internal/config"
-	"homeserver-ui/internal/docker"
-	"homeserver-ui/internal/disks"
-	"homeserver-ui/internal/files"
-	"homeserver-ui/internal/metrics"
-	"homeserver-ui/internal/packages"
-	"homeserver-ui/internal/users"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/auth"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/config"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/disks"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/docker"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/files"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/metrics"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/packages"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/users"
 )
 
+//go:embed all:webdist
+var embeddedWebDist embed.FS
 
-)
+var frontendFS fs.FS
+
+func init() {
+	sub, err := fs.Sub(embeddedWebDist, "webdist")
+	if err != nil {
+		frontendFS = embeddedWebDist
+		return
+	}
+	frontendFS = sub
+}
 
 // Server represents the HTTP server.
 type Server struct {
@@ -37,6 +50,7 @@ type Server struct {
 	userManager      *users.Manager
 	dockerManager    *docker.Manager
 	wsClients        map[http.ResponseWriter]bool
+	httpServer       *http.Server
 }
 
 // New creates a new server instance.
@@ -132,6 +146,7 @@ func (s *Server) Start(addr string) error {
 		WriteTimeout: time.Duration(s.cfg.Server.WriteTimeout) * time.Second,
 		IdleTimeout:  time.Duration(s.cfg.Server.IdleTimeout) * time.Second,
 	}
+	s.httpServer = srv
 
 	return srv.ListenAndServe()
 }
@@ -186,35 +201,52 @@ func (s *Server) loggingMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// // serveFrontend serves the frontend file manually
+// serveFrontend serves embedded frontend files with SPA fallback.
 func (s *Server) serveFrontend(w http.ResponseWriter, r *http.Request) {
-	// Serve static assets from embed.FS
 	path := r.URL.Path
-	
+
 	// Don't interfere with API routes
 	if strings.HasPrefix(path, "/api/") {
 		http.NotFound(w, r)
 		return
 	}
-	
+	if path == "/" {
+		path = "/index.html"
+	}
+
 	// Strip leading slash
 	cleanPath := strings.TrimPrefix(path, "/")
-	
+	if strings.Contains(cleanPath, "..") {
+		http.NotFound(w, r)
+		return
+	}
+
 	// Try to serve the file
-	data, err := fs.ReadFile(cleanPath)
+	data, err := fs.ReadFile(frontendFS, cleanPath)
 	if err != nil {
-		// File not found in embed, fall back to index.html for SPA routing
-		if strings.HasSuffix(cleanPath, ".html") || 
-		   strings.HasSuffix(cleanPath, ".css") || 
-		   strings.HasSuffix(cleanPath, ".js") ||
-		   strings.Contains(cleanPath, "..") {
+		if strings.Contains(cleanPath, ".") {
 			http.NotFound(w, r)
 			return
 		}
-		data, _ = fs.ReadFile("index.html")
+
+		data, err = fs.ReadFile(frontendFS, "index.html")
+		if err != nil {
+			http.Error(w, "frontend assets are not available", http.StatusServiceUnavailable)
+			return
+		}
+		cleanPath = "index.html"
 	}
-	
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	contentType := mime.TypeByExtension(filepath.Ext(cleanPath))
+	if contentType == "" {
+		if cleanPath == "index.html" {
+			contentType = "text/html; charset=utf-8"
+		} else {
+			contentType = "application/octet-stream"
+		}
+	}
+
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
 }
@@ -1193,55 +1225,20 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 // handleWebSocket handles WebSocket upgrade requests using stdlib.
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	token := s.getSessionToken(r)
-	if token == "" {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-	if s.sessionMgr.Get(token) == nil {
-		http.Error(w, "Session expired", http.StatusUnauthorized)
-		return
-	}
-
-	// Upgrade using stdlib hijack
-	conn, _, err := w.(http.Hijacker).Hijack()
-	if err != nil {
-		http.Error(w, "WebSocket upgrade failed", http.StatusInternalServerError)
-		return
-	}
-	defer conn.Close()
-
-	// Send WebSocket upgrade headers
-	key := http.Header.Get(r.Header, "Sec-WebSocket-Key")
-	conn.Write([]byte("HTTP/1.1 101 Switching Protocols\r\n"))
-	conn.Write([]byte("Upgrade: websocket\r\n"))
-	conn.Write([]byte("Connection: upgrade\r\n"))
-	conn.Write([]byte("Sec-WebSocket-Accept: " + keyAccept(http.Header.Get(r.Header, "Sec-WebSocket-Key"))+"\r\n\r\n"))
-
-	s.wsClients[w] = true
-	defer func() {
-		delete(s.wsClients, w)
-	}()
-
-	// Read messages until disconnect
-	reader := bufio.NewReader(conn)
-	for {
-		messageType, msg, err := reader.ReadMessage()
-		if err != nil {
-			break
-		}
-		_ = messageType
-		// Echo back or handle as needed
-		conn.WriteMessage(messageType, msg)
-	}
+	http.Error(w, "websocket endpoint is not implemented", http.StatusNotImplemented)
 }
 
 // Shutdown gracefully shuts down the server and closes WebSocket connections.
-func (s *Server) Shutdown() error {
+func (s *Server) Shutdown(ctx context.Context) error {
+	if s.httpServer != nil {
+		return s.httpServer.Shutdown(ctx)
+	}
+
 	for client := range s.wsClients {
 		// client is http.ResponseWriter, can't Close directly
 		// The connection was hijacked, so we need to handle it differently
 		// For now, just clear the map
+		_ = client
 	}
 	return nil
 }

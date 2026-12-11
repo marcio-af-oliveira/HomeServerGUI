@@ -1,3 +1,3 @@
-module homeserver-ui
+module github.com/marcio-af-oliveira/HomeServerGUI
 
-go 1.22
+go 1.24
