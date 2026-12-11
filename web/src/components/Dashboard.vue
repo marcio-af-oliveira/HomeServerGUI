@@ -93,71 +93,44 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
-import { useThemeStore } from '../store/theme'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useStore } from '../store/main'
 
-onMounted(async () => {
-  const themeStore = useThemeStore()
-  const store = useStore()
-  
-  // Fetch initial metrics
-  await store.fetchMetrics()
-  
-  // Set up SSE stream for real-time updates
-  const eventSource = new EventSource('/ws')
-  
-  eventSource.onmessage = (event) => {
-    const data = JSON.parse(event.data)
-    // Update metrics from SSE
-    if (data.cpu !== undefined) store.cpu = data.cpu
-    if (data.memory !== undefined) store.memory = data.memory
-    if (data.temps !== undefined) store.temps = data.temps
-    if (data.network !== undefined) store.network = data.network
-  }
-  
-  // Initial fetch
-  fetch('/api/metrics').then(res => res.json()).then(data => {
-    store.metrics = data
-  })
-})
-
-const themeStore = useThemeStore()
 const store = useStore()
 
-// Compute derived values
-const cpu = ref(store.metrics?.cpu?.UsagePercent ?? 0)
-const usedPercent = ref(store.metrics?.memory?.UsedPercent ?? 0)
-const load1 = ref(store.metrics?.cpu?.Load1 ?? 0)
-const load5 = ref(store.metrics?.cpu?.Load5 ?? 0)
-const load15 = ref(store.metrics?.cpu?.Load15 ?? 0)
-const uptime = ref(store.metrics?.system?.Uptime ?? '0h 0m')
-const os = ref(store.metrics?.system?.OS ?? 'Unknown')
-const kernel = ref(store.metrics?.system?.Kernel ?? 'Unknown')
-const temps = ref(store.metrics?.temperatures ?? [])
-const network = ref(store.metrics?.network ?? [])
+let eventSource = null
 
-// Extract upload/download speeds from network data
-let uploadSpeed = 0
-let downloadSpeed = 0
-if (network.value.length > 0) {
-  // Use the last interface's stats
-  const lastIface = network.value[network.value.length - 1]
-  // Speeds are calculated per-second in the backend
-}
+onMounted(async () => {
+  await store.fetchMetrics()
 
-const computeStats = () => {
-  if (store.metrics) {
-    cpu.value = store.metrics.cpu.UsagePercent
-    usedPercent.value = store.metrics.memory.UsedPercent
-    load1.value = store.metrics.cpu.Load1
-    load5.value = store.metrics.cpu.Load5
-    load15.value = store.metrics.cpu.Load15
-    uptime.value = store.metrics.system.Uptime
-    os.value = store.metrics.system.OS
-    kernel.value = store.metrics.system.Kernel
-    temps.value = store.metrics.temperatures
-    network.value = store.metrics.network
+  eventSource = new EventSource('/api/metrics/stream')
+  eventSource.onmessage = (event) => {
+    try {
+      store.metrics = JSON.parse(event.data)
+    } catch (error) {
+      console.error('Failed to parse SSE metrics payload:', error)
+    }
   }
-}
+  eventSource.onerror = () => {
+    // Keep UI functional even if streaming fails.
+    eventSource?.close()
+    eventSource = null
+  }
+})
+
+onUnmounted(() => {
+  eventSource?.close()
+})
+
+const cpu = computed(() => Math.min(100, Math.round((store.metrics.load_1 || 0) * 100 / 4)))
+const usedPercent = computed(() => 0)
+const load1 = computed(() => (store.metrics.load_1 || 0).toFixed(2))
+const load5 = computed(() => (store.metrics.load_5 || 0).toFixed(2))
+const load15 = computed(() => (store.metrics.load_15 || 0).toFixed(2))
+const uptime = computed(() => store.metrics.timestamp ? new Date(store.metrics.timestamp).toLocaleString() : 'N/A')
+const os = computed(() => 'Linux')
+const kernel = computed(() => 'Unknown')
+const temps = computed(() => [])
+const uploadSpeed = computed(() => 0)
+const downloadSpeed = computed(() => 0)
 </script>

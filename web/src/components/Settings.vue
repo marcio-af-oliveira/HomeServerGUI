@@ -71,6 +71,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import axios from 'axios'
+import { useThemeStore } from '../store/theme'
 
 const settings = ref({
   title: 'HomeServerUI',
@@ -92,7 +93,7 @@ const themeStore = useThemeStore()
 
 // Watch settings changes and apply to DOM
 watch(
-  () => settings.accentColor,
+  () => settings.value.accentColor,
   (newColor) => {
     document.documentElement.style.setProperty('--accent-color', newColor)
   },
@@ -100,7 +101,7 @@ watch(
 )
 
 watch(
-  () => settings.darkMode,
+  () => settings.value.darkMode,
   (newValue) => {
     themeStore.darkMode = newValue
     document.documentElement.style.setProperty('--dark-mode', newValue ? 'true' : 'false')

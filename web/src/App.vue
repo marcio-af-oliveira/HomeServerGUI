@@ -57,7 +57,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useThemeStore } from './store/theme'
-import { useRoute } from 'vue-router'
+import { useRouter } from 'vue-router'
 
 const themeStore = useThemeStore()
 const isDark = ref(themeStore.darkMode)
@@ -71,6 +71,10 @@ watch(
 )
 
 const router = useRouter()
+const toggleDarkMode = () => {
+  themeStore.darkMode = !themeStore.darkMode
+}
+
 const openSettings = () => {
   router.push('/settings')
 }
