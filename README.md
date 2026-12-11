@@ -4,38 +4,39 @@ Lightweight, fast, and responsive Linux Home Server Management Web UI — a mode
 
 [![GitHub](https://img.shields.io/badge/go-1.22+-blue.svg)](https://golang.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Releases](https://img.shields.io/github/release/homeserver-ui/homeserver-ui.svg)](https://github.com/homeserver-ui/homeserver-ui/releases)
+
+Repository: https://github.com/marcio-af-oliveira/HomeServerGUI
 
 ## Features
 
 - **Dashboard**: Real-time CPU, memory, temperature, and network metrics
 - **Package Manager**: Universal support for apt, dnf/yum, pacman, zypper, apk
 - **File Manager**: Full filesystem browser with text editor, image/video preview
-- **Disk Management**: Mount/unmount drives, fstab management
+- **Disk Management**: Mount/unmount drives, fstab management, disk encryption
 - **User Management**: Create, modify, delete system users and groups
-- **Docker Management**: Container lifecycle, live logs
-- **Authentication**: PAM / /etc/shadow authentication with secure HTTP-only session cookies
+- **Docker Management**: Container lifecycle, live logs, image/volume overview
+- **Authentication**: Authenticate users directly against host Linux system credentials (via PAM / `/etc/shadow`)
 - **Arch**: Native binaries for armv7, arm64, amd64 (single static executable)
-- **Real-time Updates**: SSE and WebSocket for live metrics and container logs
+- **Real-time Updates**: SSE for live metrics and container logs
 
 ## Installation
 
 ### One-Line Installer (Recommended)
 
 ```bash
-sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/homeserver-ui/homeserver-ui/main/build/install.sh)"
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/marcio-af-oliveira/HomeServerGUI/main/build/install.sh)"
 ```
 
 Or with a custom port:
 
 ```bash
-sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/homeserver-ui/homeserver-ui/main/build/install.sh)" -- --port 9090
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/marcio-af-oliveira/HomeServerGUI/main/build/install.sh)" -- -p 9090
 ```
 
 ### Uninstall
 
 ```bash
-sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/homeserver-ui/homeserver-ui/main/build/install.sh)" -- --uninstall
+sudo bash -c "$(curl -fsSL https://raw.githubusercontent.com/marcio-af-oliveira/HomeServerGUI/main/build/install.sh)" -- --uninstall
 ```
 
 ### Manual Build from Source
