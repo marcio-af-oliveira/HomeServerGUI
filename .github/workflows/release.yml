@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -31,6 +32,9 @@ jobs:
 
       - name: Build frontend and multi-arch binaries
         run: make build
+
+      - name: Run tests
+        run: make test
 
       - name: Smoke test binary architectures
         run: |

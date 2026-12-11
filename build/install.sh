@@ -261,6 +261,7 @@ get_local_ip() {
 # Main
 main() {
     local arch version port=""
+    local from_source="false"
 
     # Parse arguments
     while [[ $# -gt 0 ]]; do
@@ -273,11 +274,16 @@ main() {
                 port="$2"
                 shift 2
                 ;;
+            --from-source)
+                from_source="true"
+                shift
+                ;;
             --help|-h)
-                echo "Usage: $0 [--port PORT] [--uninstall] [--help]"
+                echo "Usage: $0 [--port PORT] [--from-source] [--uninstall] [--help]"
                 echo ""
                 echo "Options:"
                 echo "  --port PORT    Set the listening port (default: ${DEFAULT_PORT})"
+                echo "  --from-source  Build from source instead of downloading release binary"
                 echo "  --uninstall    Remove HomeServerUI completely"
                 echo "  --help         Show this help message"
                 exit 0
@@ -312,7 +318,12 @@ main() {
     version=$(get_latest_version)
     log_info "Latest version: ${version}"
 
-    download_binary "$arch" "$version"
+    if [[ "$from_source" == "true" ]]; then
+        log_info "Building from source by request (--from-source)."
+        build_from_source "$arch"
+    else
+        download_binary "$arch" "$version"
+    fi
     install_binary
     create_dirs
     create_config "$port"

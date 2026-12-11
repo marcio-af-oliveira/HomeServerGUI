@@ -3,7 +3,6 @@ package disks
 import (
 	"bufio"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -212,7 +211,7 @@ func (m *Manager) Unmount(mountPoint string) error {
 
 // ListFstab returns all /etc/fstab entries.
 func (m *Manager) ListFstab() ([]FstabEntry, error) {
-	data, err := ioutil.ReadFile(m.fstabPath)
+	data, err := os.ReadFile(m.fstabPath)
 	if err != nil {
 		return nil, err
 	}
@@ -251,25 +250,20 @@ func (m *Manager) AddFstabEntry(entry FstabEntry) error {
 		return fmt.Errorf("invalid fstab mount: %s", entry.Mount)
 	}
 
-	data, err := ioutil.ReadFile(m.fstabPath)
+	data, err := os.ReadFile(m.fstabPath)
 	if err != nil {
 		return err
 	}
 	backupPath := m.fstabPath + ".bak"
-	if err := ioutil.WriteFile(backupPath, data, 0644); err != nil {
+	if err := os.WriteFile(backupPath, data, 0644); err != nil {
 		return err
 	}
 
 	line := fmt.Sprintf("%s\t%s\t%s\t%s\t%d\t%d\n",
 		entry.Device, entry.Mount, entry.Type, entry.Options, entry.Dump, entry.Pass)
 
-	f, err := os.OpenFile(m.fstabPath, os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	_, err = f.WriteString(line)
-	return err
+	newData := append(data, []byte(line)...)
+	return atomicWriteFile(m.fstabPath, newData, 0644)
 }
 
 // RemoveFstabEntry removes an entry from /etc/fstab.
@@ -278,12 +272,12 @@ func (m *Manager) RemoveFstabEntry(mountPoint string) error {
 		return fmt.Errorf("invalid mount point: %s", mountPoint)
 	}
 
-	data, err := ioutil.ReadFile(m.fstabPath)
+	data, err := os.ReadFile(m.fstabPath)
 	if err != nil {
 		return err
 	}
 	backupPath := m.fstabPath + ".bak"
-	ioutil.WriteFile(backupPath, data, 0644)
+	_ = os.WriteFile(backupPath, data, 0644)
 
 	var lines []string
 	for _, line := range strings.Split(string(data), "\n") {
@@ -297,5 +291,31 @@ func (m *Manager) RemoveFstabEntry(mountPoint string) error {
 		}
 		lines = append(lines, line)
 	}
-	return ioutil.WriteFile(m.fstabPath, []byte(strings.Join(lines, "\n")), 0644)
+	return atomicWriteFile(m.fstabPath, []byte(strings.Join(lines, "\n")), 0644)
+}
+
+func atomicWriteFile(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".fstab.tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }

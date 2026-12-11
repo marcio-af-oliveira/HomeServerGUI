@@ -2,11 +2,13 @@ package files
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sort"
 	"strconv"
 	"sync"
@@ -14,6 +16,7 @@ import (
 
 // FileManager handles filesystem operations used by API handlers.
 type FileManager struct {
+	root       string
 	pinnedPath string
 	mu         sync.Mutex
 	pinned     []string
@@ -21,14 +24,14 @@ type FileManager struct {
 
 // NewFileManager creates a file manager.
 func NewFileManager(pinnedPath string) *FileManager {
-	return &FileManager{pinnedPath: pinnedPath, pinned: []string{}}
+	return &FileManager{root: "/", pinnedPath: pinnedPath, pinned: []string{}}
 }
 
 // Browse lists entries for a directory path.
 func (m *FileManager) Browse(path string) (map[string]interface{}, error) {
-	clean := filepath.Clean(path)
-	if clean == "." {
-		clean = "/"
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return nil, err
 	}
 
 	entries, err := os.ReadDir(clean)
@@ -64,12 +67,19 @@ func (m *FileManager) Browse(path string) (map[string]interface{}, error) {
 
 // ReadFile reads a file from disk.
 func (m *FileManager) ReadFile(path string) ([]byte, error) {
-	return os.ReadFile(filepath.Clean(path))
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(clean)
 }
 
 // WriteFile writes bytes to a file.
 func (m *FileManager) WriteFile(path string, data []byte) error {
-	clean := filepath.Clean(path)
+	clean, err := m.resolvePath(path, true)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(clean), 0755); err != nil {
 		return err
 	}
@@ -78,7 +88,10 @@ func (m *FileManager) WriteFile(path string, data []byte) error {
 
 // CreateFile creates an empty file if missing.
 func (m *FileManager) CreateFile(path string) error {
-	clean := filepath.Clean(path)
+	clean, err := m.resolvePath(path, true)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(clean), 0755); err != nil {
 		return err
 	}
@@ -91,32 +104,57 @@ func (m *FileManager) CreateFile(path string) error {
 
 // CreateDir creates a directory tree.
 func (m *FileManager) CreateDir(path string) error {
-	return os.MkdirAll(filepath.Clean(path), 0755)
+	clean, err := m.resolvePath(path, true)
+	if err != nil {
+		return err
+	}
+	return os.MkdirAll(clean, 0755)
 }
 
 // Delete removes a file or directory recursively.
 func (m *FileManager) Delete(path string) error {
-	return os.RemoveAll(filepath.Clean(path))
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(clean)
 }
 
 // Rename renames a file or directory.
 func (m *FileManager) Rename(oldPath, newPath string) error {
-	return os.Rename(filepath.Clean(oldPath), filepath.Clean(newPath))
+	src, err := m.resolvePath(oldPath, false)
+	if err != nil {
+		return err
+	}
+	dst, err := m.resolvePath(newPath, true)
+	if err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
 }
 
 // Copy copies a file from src to dst.
 func (m *FileManager) Copy(src, dst string) error {
-	sf, err := os.Open(filepath.Clean(src))
+	srcPath, err := m.resolvePath(src, false)
+	if err != nil {
+		return err
+	}
+	dstPath, err := m.resolvePath(dst, true)
+	if err != nil {
+		return err
+	}
+
+	sf, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer sf.Close()
 
-	if err := os.MkdirAll(filepath.Dir(filepath.Clean(dst)), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
 		return err
 	}
 
-	df, err := os.Create(filepath.Clean(dst))
+	df, err := os.Create(dstPath)
 	if err != nil {
 		return err
 	}
@@ -132,20 +170,37 @@ func (m *FileManager) ChangeMode(path, mode string) error {
 	if err != nil {
 		return err
 	}
-	return os.Chmod(filepath.Clean(path), os.FileMode(v))
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return err
+	}
+	return os.Chmod(clean, os.FileMode(v))
 }
 
 // ChangeOwner changes file owner/group.
 func (m *FileManager) ChangeOwner(path string, uid, gid int) error {
-	return os.Chown(filepath.Clean(path), uid, gid)
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return err
+	}
+	return os.Chown(clean, uid, gid)
 }
 
 // UploadFile stores an uploaded multipart file in destDir.
 func (m *FileManager) UploadFile(file multipart.File, header *multipart.FileHeader, destDir string) error {
-	if err := os.MkdirAll(filepath.Clean(destDir), 0755); err != nil {
+	baseDir, err := m.resolvePath(destDir, false)
+	if err != nil {
 		return err
 	}
-	target := filepath.Join(filepath.Clean(destDir), filepath.Base(header.Filename))
+	if err := os.MkdirAll(baseDir, 0755); err != nil {
+		return err
+	}
+
+	name := filepath.Base(header.Filename)
+	if name == "." || name == "" || strings.ContainsRune(name, os.PathSeparator) || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid upload filename")
+	}
+	target := filepath.Join(baseDir, name)
 	out, err := os.Create(target)
 	if err != nil {
 		return err
@@ -158,12 +213,55 @@ func (m *FileManager) UploadFile(file multipart.File, header *multipart.FileHead
 
 // DownloadFile returns file bytes and a detected content type.
 func (m *FileManager) DownloadFile(path string) ([]byte, string, error) {
-	data, err := os.ReadFile(filepath.Clean(path))
+	clean, err := m.resolvePath(path, false)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(clean)
 	if err != nil {
 		return nil, "", err
 	}
 	contentType := http.DetectContentType(data)
 	return data, contentType, nil
+}
+
+func (m *FileManager) resolvePath(path string, allowNotExist bool) (string, error) {
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(m.root, clean)
+	}
+
+	rootClean := filepath.Clean(m.root)
+	if rootClean == "" {
+		rootClean = "/"
+	}
+
+	target := clean
+	if allowNotExist {
+		parent := filepath.Dir(clean)
+		resolvedParent, err := filepath.EvalSymlinks(parent)
+		if err != nil {
+			if os.IsNotExist(err) {
+				resolvedParent = parent
+			} else {
+				return "", err
+			}
+		}
+		target = filepath.Join(resolvedParent, filepath.Base(clean))
+	} else {
+		resolved, err := filepath.EvalSymlinks(clean)
+		if err != nil {
+			return "", err
+		}
+		target = resolved
+	}
+
+	target = filepath.Clean(target)
+	if target != rootClean && !strings.HasPrefix(target, rootClean+string(os.PathSeparator)) {
+		return "", fmt.Errorf("path escapes allowed root")
+	}
+
+	return target, nil
 }
 
 // LoadPinned loads pinned paths from disk.

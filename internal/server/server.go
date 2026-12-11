@@ -9,9 +9,11 @@ import (
 	"io/ioutil"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/auth"
@@ -51,6 +53,9 @@ type Server struct {
 	dockerManager    *docker.Manager
 	wsClients        map[http.ResponseWriter]bool
 	httpServer       *http.Server
+	loginMu          sync.Mutex
+	failedLogins     map[string]int
+	blockedUntil     map[string]time.Time
 }
 
 // New creates a new server instance.
@@ -66,6 +71,8 @@ func New(cfg *config.Config) (*Server, error) {
 		userManager:     users.NewManager(),
 		dockerManager:   docker.NewManager(cfg.Docker.Host, cfg.Docker.Enabled),
 		wsClients:       make(map[http.ResponseWriter]bool),
+		failedLogins:    make(map[string]int),
+		blockedUntil:    make(map[string]time.Time),
 	}
 
 	s.fileManager.LoadPinned()
@@ -140,11 +147,12 @@ func (s *Server) Start(addr string) error {
 	handler := s.corsMiddleware(s.loggingMiddleware(mux))
 
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      handler,
-		ReadTimeout:  time.Duration(s.cfg.Server.ReadTimeout) * time.Second,
-		WriteTimeout: time.Duration(s.cfg.Server.WriteTimeout) * time.Second,
-		IdleTimeout:  time.Duration(s.cfg.Server.IdleTimeout) * time.Second,
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       time.Duration(s.cfg.Server.ReadTimeout) * time.Second,
+		WriteTimeout:      time.Duration(s.cfg.Server.WriteTimeout) * time.Second,
+		IdleTimeout:       time.Duration(s.cfg.Server.IdleTimeout) * time.Second,
 	}
 	s.httpServer = srv
 
@@ -275,28 +283,42 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
+	if !s.allowLoginAttempt(r) {
+		writeError(w, http.StatusTooManyRequests, "Too many failed login attempts")
+		return
+	}
 
 	var req LoginRequest
-	body, _ := ioutil.ReadAll(r.Body)
-	if err := json.Unmarshal(body, &req); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
 
 	if err := s.authVerifier.Authenticate(req.Username, req.Password); err != nil {
+		s.recordFailedLogin(r)
 		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
+	s.clearFailedLogin(r)
 
 	session := s.sessionMgr.Create(req.Username, true)
+	if session == nil {
+		writeError(w, http.StatusInternalServerError, "Failed to create session")
+		return
+	}
+
+	secureCookie := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    session.Token(),
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   false,
-		SameSite: http.SameSiteLaxMode,
+		Secure:   secureCookie,
+		SameSite: http.SameSiteStrictMode,
 		MaxAge:   s.cfg.Auth.SessionTimeout,
 	})
 
@@ -325,6 +347,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
 	})
 
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
@@ -1241,4 +1264,60 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		_ = client
 	}
 	return nil
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
+		parts := strings.Split(xf, ",")
+		if len(parts) > 0 {
+			return strings.TrimSpace(parts[0])
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+func (s *Server) allowLoginAttempt(r *http.Request) bool {
+	ip := s.clientIP(r)
+	now := time.Now()
+
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+
+	if until, ok := s.blockedUntil[ip]; ok && now.Before(until) {
+		return false
+	}
+	if until, ok := s.blockedUntil[ip]; ok && !now.Before(until) {
+		delete(s.blockedUntil, ip)
+		s.failedLogins[ip] = 0
+	}
+
+	return true
+}
+
+func (s *Server) recordFailedLogin(r *http.Request) {
+	ip := s.clientIP(r)
+	now := time.Now()
+
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+
+	s.failedLogins[ip]++
+	if s.failedLogins[ip] >= 5 {
+		s.blockedUntil[ip] = now.Add(5 * time.Minute)
+		s.failedLogins[ip] = 0
+	}
+}
+
+func (s *Server) clearFailedLogin(r *http.Request) {
+	ip := s.clientIP(r)
+
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+
+	delete(s.failedLogins, ip)
+	delete(s.blockedUntil, ip)
 }

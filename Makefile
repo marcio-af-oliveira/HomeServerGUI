@@ -8,7 +8,9 @@ GO := go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO_BUILD_FLAGS := -trimpath -ldflags "$(LDFLAGS)"
 
-.PHONY: build frontend clean mod-tidy vet install
+all: build
+
+.PHONY: all build frontend clean mod-tidy vet install test release
 
 frontend:
 	cd $(WEB_DIR) && (npm ci || npm install) && npm run build
@@ -25,6 +27,11 @@ mod-tidy:
 
 vet:
 	$(GO) vet ./...
+
+test:
+	$(GO) test ./...
+
+release: build
 
 clean:
 	rm -rf $(BUILD_DIR)

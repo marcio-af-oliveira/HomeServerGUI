@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"io/ioutil"
+	"os"
 	"os/exec"
 	"os/user"
 	"strconv"
@@ -75,7 +78,7 @@ func (v *Verifier) Authenticate(username, password string) error {
 
 // getShadowEntry reads the shadow entry for the given username.
 func (v *Verifier) getShadowEntry(username string) (*shadowEntry, error) {
-	data, err := ioutil.ReadFile(v.shadowPath)
+	data, err := os.ReadFile(v.shadowPath)
 	if err != nil {
 		return nil, err
 	}
@@ -177,12 +180,7 @@ func subtleCompare(a, b string) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	for i := 0; i < len(a); i++ {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // hasSudoAccess checks if the user is root (UID 0) or a member of the sudo group.
@@ -219,7 +217,7 @@ func (v *Verifier) isUserInGroup(username, groupName string) bool {
 		return true
 	}
 
-	data, err := ioutil.ReadFile(v.groupPath)
+	data, err := os.ReadFile(v.groupPath)
 	if err != nil {
 		return false
 	}
@@ -245,6 +243,7 @@ func (v *Verifier) isUserInGroup(username, groupName string) bool {
 
 // Session represents an authenticated user session.
 type Session struct {
+	TokenID   string    `json:"-"`
 	Username  string    `json:"username"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
@@ -272,7 +271,14 @@ func (m *SessionManager) Create(username string, isSudoer bool) *Session {
 	defer m.mu.Unlock()
 
 	now := time.Now()
+	token, err := newSessionToken()
+	if err != nil {
+		// In practice this should never fail on Linux with a working kernel RNG.
+		token = fmt.Sprintf("fallback-%s-%d", username, now.UnixNano())
+	}
+
 	sess := &Session{
+		TokenID:   token,
 		Username:  username,
 		ExpiresAt: now.Add(m.timeout),
 		CreatedAt: now,
@@ -310,5 +316,13 @@ func (m *SessionManager) Remove(token string) {
 
 // Token returns a unique session token based on username and creation time.
 func (s *Session) Token() string {
-	return fmt.Sprintf("%s:%d", s.Username, s.CreatedAt.UnixNano())
+	return s.TokenID
+}
+
+func newSessionToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }
