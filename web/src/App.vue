@@ -66,8 +66,10 @@ watch(
   () => themeStore.darkMode,
   (newValue) => {
     isDark.value = newValue
+    document.documentElement.classList.toggle('dark', newValue)
     document.documentElement.style.setProperty('--dark-mode', newValue ? 'true' : 'false')
-  }
+  },
+  { immediate: true }
 )
 
 const router = useRouter()
@@ -79,45 +81,3 @@ const openSettings = () => {
   router.push('/settings')
 }
 </script>
-
-<style scoped>
-:root {
-  --background: oklch(100% 0 0);
-  --foreground: oklch(20% 0 0);
-  --card: oklch(100% 0 0);
-  --border: oklch(90% 0 0);
-  --input: oklch(90% 0 0);
-  --primary: oklch(27.5% 0.4 270);
-  --secondary: oklch(30% 0.2 250);
-  --accent: oklch(42% 0.3 190);
-  --muted: oklch(60% 0 0);
-  --accent-hover: oklch(40% 0.3 190);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(15% 0 0);
-    --foreground: oklch(80% 0 0);
-    --card: oklch(20% 0 0);
-    --border: oklch(30% 0 0);
-    --input: oklch(25% 0 0);
-    --primary: oklch(42% 0.4 270);
-    --secondary: oklch(40% 0.3 250);
-    --accent: oklch(55% 0.3 200);
-    --muted: oklch(40% 0 0);
-  }
-}
-
-@media (forced-color-adjust: active) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #e5e5e5;
-    --card: #181818;
-    --border: #3f3f3f;
-    --input: #272727;
-    --primary: #a5f3fc;
-    --secondary: #cfeaff;
-    --accent: #bfdbfe;
-  }
-}
-</style>

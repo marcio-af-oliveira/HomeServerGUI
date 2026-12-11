@@ -93,7 +93,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useStore } from '../store/main'
 
 const store = useStore()
@@ -122,15 +122,32 @@ onUnmounted(() => {
   eventSource?.close()
 })
 
-const cpu = computed(() => Math.min(100, Math.round((store.metrics.load_1 || 0) * 100 / 4)))
-const usedPercent = computed(() => 0)
-const load1 = computed(() => (store.metrics.load_1 || 0).toFixed(2))
-const load5 = computed(() => (store.metrics.load_5 || 0).toFixed(2))
-const load15 = computed(() => (store.metrics.load_15 || 0).toFixed(2))
-const uptime = computed(() => store.metrics.timestamp ? new Date(store.metrics.timestamp).toLocaleString() : 'N/A')
-const os = computed(() => 'Linux')
-const kernel = computed(() => 'Unknown')
+const cpu = computed(() => Math.round(store.metrics.cpu?.usage_percent ?? 0))
+const usedPercent = computed(() => Math.round(store.metrics.memory?.used_percent ?? 0))
+const load1 = computed(() => (store.metrics.cpu?.load_1 ?? 0).toFixed(2))
+const load5 = computed(() => (store.metrics.cpu?.load_5 ?? 0).toFixed(2))
+const load15 = computed(() => (store.metrics.cpu?.load_15 ?? 0).toFixed(2))
+const uptime = computed(() => store.metrics.system?.uptime || 'N/A')
+const os = computed(() => store.metrics.system?.os || 'Linux')
+const kernel = computed(() => store.metrics.system?.kernel || 'Unknown')
 const temps = computed(() => [])
-const uploadSpeed = computed(() => 0)
-const downloadSpeed = computed(() => 0)
+
+// Throughput (MB/s) derived from successive cumulative byte counters.
+const uploadSpeed = ref(0)
+const downloadSpeed = ref(0)
+let lastNet = null
+watch(
+  () => store.metrics,
+  (m) => {
+    const now = Date.now()
+    const rx = (m.network || []).filter((n) => n.interface !== 'lo').reduce((a, n) => a + n.rx_bytes, 0)
+    const tx = (m.network || []).filter((n) => n.interface !== 'lo').reduce((a, n) => a + n.tx_bytes, 0)
+    if (lastNet && now > lastNet.t) {
+      const dt = (now - lastNet.t) / 1000
+      downloadSpeed.value = Math.max(0, (rx - lastNet.rx) / dt / 1048576)
+      uploadSpeed.value = Math.max(0, (tx - lastNet.tx) / dt / 1048576)
+    }
+    lastNet = { t: now, rx, tx }
+  }
+)
 </script>
