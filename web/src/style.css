@@ -40,3 +40,42 @@
     font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   }
 }
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-border bg-card p-4;
+  }
+
+  .chip {
+    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary;
+  }
+
+  .stat-label {
+    @apply text-xs uppercase tracking-wider text-muted-foreground;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  }
+
+  .nav-item {
+    @apply flex w-full items-center rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  }
+
+  .nav-item-active,
+  .nav-item-active:hover {
+    @apply bg-primary/10 text-primary;
+  }
+
+  .nav-item-disabled,
+  .nav-item-disabled:hover {
+    @apply cursor-not-allowed bg-transparent text-muted-foreground opacity-60;
+  }
+}

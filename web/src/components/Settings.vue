@@ -1,120 +1,123 @@
 <template>
-  <div class="p-4 sm:p-6 lg:p-8 max-w-2xl">
-    <h2 class="text-lg font-semibold mb-6">Settings</h2>
-    
-    <div class="space-y-4">
-      
-      <!-- Page Title -->
+  <div class="max-w-2xl">
+    <form class="card space-y-5 p-5" @submit.prevent="saveSettings">
       <div>
-        <label class="block text-sm font-medium mb-2">Page Title / Server Name</label>
-        <input 
+        <label for="s-title" class="mb-2 block text-sm font-medium">Page title / server name</label>
+        <input
+          id="s-title"
           v-model="settings.title"
-          class="w-full rounded-lg border-border px-3 py-2 focus outline-none focus-ring-2 focus-ring-primary/30"
+          class="w-full rounded-lg border border-border bg-background px-3 py-2"
           placeholder="HomeServerUI"
         />
       </div>
-      
-      <!-- Accent Color -->
+
       <div>
-        <label class="block text-sm font-medium mb-2">Accent Color</label>
-        <div class="flex items-center gap-2">
-          <input 
+        <label for="s-accent" class="mb-2 block text-sm font-medium">Accent colour</label>
+        <div class="flex items-center gap-3">
+          <input
+            id="s-accent"
             v-model="settings.accentColor"
             type="color"
-            class="w-24 h-6 rounded-lg border-none focus:outline-none"
-            @input="validateColor"
+            class="h-9 w-16 cursor-pointer rounded-lg border border-border bg-background p-1"
           />
-          <div class="w-16 h-6 rounded-lg" :style="{ background: settings.accentColor }"></div>
+          <code class="text-sm text-muted-foreground">{{ settings.accentColor }}</code>
         </div>
-        <p class="text-xs text-muted-foreground mt-1">Hex color code (e.g., #3b82f6)</p>
       </div>
-      
-      <!-- Dark Mode Toggle -->
+
       <div>
-        <label class="block text-sm font-medium mb-2">
-          <input 
+        <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            v-model="themeStore.darkMode"
             type="checkbox"
-            v-model="settings.darkMode"
-            class="w-4 h-4 rounded border-border cursor-pointer accent-primary"
+            class="h-4 w-4 cursor-pointer rounded border-border accent-primary"
           />
-          Dark Mode
+          Dark mode
         </label>
       </div>
-      
-      <!-- Server Port -->
+
       <div>
-        <label class="block text-sm font-medium mb-2">Listening Port</label>
-        <input 
+        <label for="s-port" class="mb-2 block text-sm font-medium">Listening port</label>
+        <input
+          id="s-port"
           v-model="settings.port"
           type="number"
           min="1"
           max="65535"
-          class="w-full rounded-lg border-border px-3 py-2 focus outline-none focus-ring-primary/30"
-          :placeholder="8080"
+          class="w-full rounded-lg border border-border bg-background px-3 py-2"
+          placeholder="8080"
         />
-        <p class="text-xs text-muted-foreground mt-1">Port to listen on for the web UI</p>
+        <p class="mt-1 text-xs text-muted-foreground">
+          Port for the web UI. A service restart is required for a change to take effect.
+        </p>
       </div>
-      
-    </div>
-    
-    <div class="mt-6 pt-4 border-t border-border/50">
-      <button 
-        @click="saveSettings"
-        class="w-full rounded-md bg-primary px-4 py-2 text-white font-medium hover:bg-primary/90 transition-colors"
-      >
-        Save Settings
-      </button>
-    </div>
+
+      <div class="flex items-center gap-3 border-t border-border pt-4">
+        <button
+          type="submit"
+          :disabled="saving"
+          class="rounded-md bg-primary px-4 py-2 font-medium text-white transition-colors hover:bg-primary/90 disabled:opacity-60"
+        >
+          {{ saving ? 'Saving...' : 'Save settings' }}
+        </button>
+        <p v-if="status === 'saved'" role="status" class="text-sm text-green-600 dark:text-green-400">Settings saved.</p>
+        <p v-else-if="status" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ status }}</p>
+      </div>
+    </form>
   </div>
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import axios from 'axios'
 import { useThemeStore } from '../store/theme'
+
+const themeStore = useThemeStore()
 
 const settings = ref({
   title: 'HomeServerUI',
   accentColor: '#3b82f6',
-  darkMode: true,
-  port: '8080'
+  port: '8080',
+  sessionTimeout: 0,
 })
+const saving = ref(false)
+const status = ref('')
 
-// Validate color hex format
-const validateColor = (e) => {
-  const value = e.target.value
-  if (!/^#[0-9A-Fa-f]{6}$/.test(value)) {
-    // Revert to last valid
-    settings.value.accentColor = '#3b82f6'
-  }
-}
-
-const themeStore = useThemeStore()
-
-// Watch settings changes and apply to DOM
 watch(
   () => settings.value.accentColor,
-  (newColor) => {
-    document.documentElement.style.setProperty('--accent-color', newColor)
-  },
+  (color) => document.documentElement.style.setProperty('--accent-color', color),
   { immediate: true }
 )
 
-watch(
-  () => settings.value.darkMode,
-  (newValue) => {
-    themeStore.darkMode = newValue
-    document.documentElement.style.setProperty('--dark-mode', newValue ? 'true' : 'false')
-  }
-)
-
-// Save settings via API
-const saveSettings = async () => {
+onMounted(async () => {
   try {
-    await axios.post('/api/settings', settings.value)
-    // Show success - could add toast notification
-  } catch (error) {
-    console.error('Failed to save settings:', error)
+    const { data } = await axios.get('/api/settings')
+    settings.value = {
+      title: data.ui?.title || settings.value.title,
+      accentColor: data.ui?.accent_color || settings.value.accentColor,
+      port: String(data.server?.port ?? settings.value.port),
+      sessionTimeout: data.auth?.session_timeout ?? 0,
+    }
+  } catch (e) {
+    status.value = e.response?.data?.error || 'Could not load settings.'
+  }
+})
+
+const saveSettings = async () => {
+  saving.value = true
+  status.value = ''
+  try {
+    await axios.post('/api/settings', {
+      title: settings.value.title,
+      accent_color: settings.value.accentColor,
+      dark_mode: themeStore.darkMode,
+      port: String(settings.value.port),
+      session_timeout: settings.value.sessionTimeout,
+    })
+    status.value = 'saved'
+  } catch (e) {
+    status.value = e.response?.data?.error || 'Failed to save settings.'
+  } finally {
+    saving.value = false
   }
 }
 </script>
