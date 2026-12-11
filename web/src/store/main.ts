@@ -7,7 +7,7 @@ export const useStore = defineStore('main', () => {
     timestamp: '',
     cpu: { usage_percent: 0, load_1: 0, load_5: 0, load_15: 0, cores: 0, arch: '' },
     memory: { total: 0, available: 0, used: 0, free: 0, cached: 0, buffers: 0, used_percent: 0 },
-    system: { hostname: '', os: '', kernel: '', uptime: '', uptime_seconds: 0 },
+    system: { hostname: '', os: '', distro: '', kernel: '', uptime: '', uptime_seconds: 0 },
     network: [] as Array<{ interface: string; rx_bytes: number; tx_bytes: number }>,
   })
   

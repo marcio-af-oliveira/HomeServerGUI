@@ -50,6 +50,7 @@ type MemoryStats struct {
 type SystemInfo struct {
 	Hostname      string `json:"hostname"`
 	OS            string `json:"os"`
+	Distro        string `json:"distro"`
 	Kernel        string `json:"kernel"`
 	Uptime        string `json:"uptime"`
 	UptimeSeconds uint64 `json:"uptime_seconds"`
@@ -123,6 +124,7 @@ func (c *Collector) Collect() (*Snapshot, error) {
 		System: SystemInfo{
 			Hostname:      hostname,
 			OS:            runtime.GOOS,
+			Distro:        readDistro(),
 			Kernel:        kernel,
 			Uptime:        formatUptime(uptimeSec),
 			UptimeSeconds: uptimeSec,
@@ -135,6 +137,28 @@ func (c *Collector) Collect() (*Snapshot, error) {
 		MemSys:    ms.Sys,
 		Goroutine: runtime.NumGoroutine(),
 	}, nil
+}
+
+var (
+	distroOnce sync.Once
+	distroName string
+)
+
+// readDistro returns PRETTY_NAME from /etc/os-release (cached; it does not change at runtime).
+func readDistro() string {
+	distroOnce.Do(func() {
+		data, err := os.ReadFile("/etc/os-release")
+		if err != nil {
+			return
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
+				distroName = strings.Trim(strings.TrimSpace(v), `"'`)
+				return
+			}
+		}
+	})
+	return distroName
 }
 
 func readLoadAvg() (float64, float64, float64) {
