@@ -22,7 +22,7 @@ import (
 	"homeserver-ui/internal/users"
 )
 
-//go:embed ./web/dist/index.html
+//go:embed web/dist/index.html
 var fs embed.FS
 )
 
