@@ -82,7 +82,7 @@ func runOp(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 	}
 
-	m := NewFileManager("")
+	m := NewFileManager()
 	switch op {
 	case "browse":
 		res, err := m.Browse(rest[0])

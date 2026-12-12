@@ -71,7 +71,9 @@ The frontend is embedded into the Go binary during build. Node.js is required on
 
 - Authentication against the host's Linux accounts (`/etc/shadow`, verified through the PAM `unix_chkpwd` helper, so yescrypt hashes work; falls back to `openssl` for older hash types). Every account with a usable password can sign in; locked accounts cannot
 - **Files are accessed as the signed-in user.** Each file operation runs in a short-lived child process that first drops to that user's UID, GID and groups, so the kernel decides what is allowed and anything else fails with a permission error
-- System-wide changes need membership of the `root` group (`sudo usermod -aG root <user>`): upgrading packages, mounting disks, Docker, creating or deleting users and changing the settings. Everyone else can look but not change
+- System-wide actions need a group, checked on every request: **Docker** needs the `docker` group, **package updates and rebooting** need `sudo` (or `wheel`), and **mounting disks, user management and changing settings** need the `root` group (`sudo usermod -aG root <user>`). Members of the `root` group may do everything. Everyone else can look but not change
+- Pinned folders are stored per user; pinning only saves a path and never grants access
+- When installed updates need a reboot (for example a new kernel), a notice appears for everyone and users allowed to reboot get a button for it in the top bar
 - Every API route except login and the public title/colour requires a session, re-checked on every request (a deleted account is locked out immediately); routes added in the future are protected by default
 - HTTP-only, SameSite=Strict session cookies (marked Secure when served over HTTPS)
 - Failed logins are rate limited per client address

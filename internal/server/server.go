@@ -49,7 +49,7 @@ type Server struct {
 	sessionMgr       *auth.SessionManager
 	metricsCollector *metrics.Collector
 	pkgManager       *packages.Manager
-	fileManager      *files.FileManager
+	pins             *files.Pins
 	diskManager      *disks.Manager
 	userManager      *users.Manager
 	dockerManager    *docker.Manager
@@ -70,7 +70,7 @@ func New(cfg *config.Config) (*Server, error) {
 		sessionMgr:      auth.NewSessionManager(time.Duration(cfg.Auth.SessionTimeout) * time.Second),
 		metricsCollector: metrics.NewCollector(),
 		pkgManager:      packages.NewManager(),
-		fileManager:     files.NewFileManager("/etc/homeserver-ui/pinned.json"),
+		pins:            files.NewPins("/etc/homeserver-ui/pinned.json"),
 		diskManager:     disks.NewManager(),
 		userManager:     users.NewManager(),
 		dockerManager:   docker.NewManager(cfg.Docker.Host, cfg.Docker.Enabled),
@@ -79,7 +79,7 @@ func New(cfg *config.Config) (*Server, error) {
 		blockedUntil:    make(map[string]time.Time),
 	}
 
-	s.fileManager.LoadPinned()
+	s.pins.Load()
 	return s, nil
 }
 
@@ -99,8 +99,8 @@ func (s *Server) Start(addr string) error {
 
 	// Package routes
 	mux.HandleFunc("/api/packages", s.handlePackages)
-	mux.HandleFunc("/api/packages/update", s.privileged(s.handlePackagesUpdate))
-	mux.HandleFunc("/api/packages/upgrade", s.privileged(s.handlePackagesUpgrade))
+	mux.HandleFunc("/api/packages/update", s.allow(s.handlePackagesUpdate, packageGroups...))
+	mux.HandleFunc("/api/packages/upgrade", s.allow(s.handlePackagesUpgrade, packageGroups...))
 	mux.HandleFunc("/api/packages/search", s.handlePackagesSearch)
 	mux.HandleFunc("/api/packages/updates", s.handlePackagesUpdates)
 
@@ -132,16 +132,20 @@ func (s *Server) Start(addr string) error {
 	mux.HandleFunc("/api/users", s.handleUsers)
 	mux.HandleFunc("/api/users/groups", s.handleUserGroups)
 
-	// Docker routes (the Docker socket is root-equivalent, so root group only)
-	mux.HandleFunc("/api/docker/info", s.privileged(s.handleDockerInfo))
-	mux.HandleFunc("/api/docker/containers", s.privileged(s.handleDockerContainers))
-	mux.HandleFunc("/api/docker/containers/start", s.privileged(s.handleDockerStart))
-	mux.HandleFunc("/api/docker/containers/stop", s.privileged(s.handleDockerStop))
-	mux.HandleFunc("/api/docker/containers/restart", s.privileged(s.handleDockerRestart))
-	mux.HandleFunc("/api/docker/containers/logs", s.privileged(s.handleDockerLogs))
+	// Docker routes (members of the docker group already control Docker from a shell)
+	mux.HandleFunc("/api/docker/info", s.allow(s.handleDockerInfo, dockerGroups...))
+	mux.HandleFunc("/api/docker/containers", s.allow(s.handleDockerContainers, dockerGroups...))
+	mux.HandleFunc("/api/docker/containers/start", s.allow(s.handleDockerStart, dockerGroups...))
+	mux.HandleFunc("/api/docker/containers/stop", s.allow(s.handleDockerStop, dockerGroups...))
+	mux.HandleFunc("/api/docker/containers/restart", s.allow(s.handleDockerRestart, dockerGroups...))
+	mux.HandleFunc("/api/docker/containers/logs", s.allow(s.handleDockerLogs, dockerGroups...))
 
 	// Settings routes
 	mux.HandleFunc("/api/settings", s.handleSettings)
+
+	// System routes
+	mux.HandleFunc("/api/system/reboot-required", s.handleRebootStatus)
+	mux.HandleFunc("/api/system/reboot", s.allow(s.handleReboot, rebootGroups...))
 
 	// WebSocket
 	mux.HandleFunc("/ws", s.handleWebSocket)
@@ -199,29 +203,63 @@ func (s *Server) sessionFor(r *http.Request) (*auth.Session, int, string) {
 	return sess, 0, ""
 }
 
-// isPrivileged reports whether the signed-in user belongs to the root group,
-// which is required for system-wide changes (packages, mounts, Docker, users,
-// settings). Files are different: they are accessed as the user itself.
-func (s *Server) isPrivileged(r *http.Request) bool {
+// Groups that grant a capability in addition to the root group, which grants
+// all of them.
+var (
+	// Docker: the docker group is root-equivalent on the host by design.
+	dockerGroups = []string{"docker"}
+	// Packages: sudo/wheel members can already run apt/dnf as root.
+	packageGroups = []string{"sudo", "wheel"}
+)
+
+// can reports whether the signed-in user is in the root group or any of the
+// given groups. Files are different: they are accessed as the user itself.
+func (s *Server) can(r *http.Request, groups ...string) bool {
 	sess := sessionFrom(r)
-	return sess != nil && s.authVerifier.InRootGroup(sess.Username)
+	if sess == nil {
+		return false
+	}
+	if s.authVerifier.InRootGroup(sess.Username) {
+		return true
+	}
+	for _, g := range groups {
+		if s.authVerifier.InGroup(sess.Username, g) {
+			return true
+		}
+	}
+	return false
+}
+
+// requireGroups answers 403 unless the user is in the root group or one of the
+// given groups.
+func (s *Server) requireGroups(w http.ResponseWriter, r *http.Request, groups ...string) bool {
+	if s.can(r, groups...) {
+		return true
+	}
+	need := "the root group"
+	if len(groups) > 0 {
+		need = "the root group or the " + strings.Join(groups, "/") + " group"
+	}
+	writeError(w, http.StatusForbidden, "You don't have permission to do this: it requires membership of "+need)
+	return false
 }
 
 func (s *Server) requirePrivileged(w http.ResponseWriter, r *http.Request) bool {
-	if s.isPrivileged(r) {
-		return true
+	return s.requireGroups(w, r)
+}
+
+// allow restricts a whole route to the root group plus the given groups.
+func (s *Server) allow(h http.HandlerFunc, groups ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.requireGroups(w, r, groups...) {
+			h(w, r)
+		}
 	}
-	writeError(w, http.StatusForbidden, "You don't have permission to do this: it requires membership of the root group")
-	return false
 }
 
 // privileged restricts a whole route to root-group members.
 func (s *Server) privileged(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.requirePrivileged(w, r) {
-			h(w, r)
-		}
-	}
+	return s.allow(h)
 }
 
 // authMiddleware requires a valid session for every API route and the
@@ -438,10 +476,16 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// This route is outside authMiddleware, so attach the session for can().
+	r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, session))
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"authenticated": true,
 		"username":      session.Username,
-		"privileged":    s.authVerifier.InRootGroup(session.Username),
+		"home":          session.Home,
+		"privileged":    s.can(r),
+		"docker":        s.can(r, dockerGroups...),
+		"packages":      s.can(r, packageGroups...),
+		"reboot":        s.can(r, rebootGroups...),
 	})
 }
 
@@ -556,6 +600,9 @@ func (s *Server) handlePackagesUpgrade(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Packages []string `json:"packages"`
+		// Refresh first fetches the package lists, so "update all" upgrades
+		// against the newest index. Ignored when specific packages are named.
+		Refresh bool `json:"refresh"`
 	}
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
@@ -563,7 +610,23 @@ func (s *Server) handlePackagesUpgrade(w http.ResponseWriter, r *http.Request) {
 	// Package operations can take minutes; don't cut the response at WriteTimeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
+	var refreshOutput string
+	if req.Refresh && len(req.Packages) == 0 {
+		upd := s.pkgManager.Update()
+		if !upd.Success {
+			s.pkgManager.RefreshStatus(false)
+			upd.Error = "Refreshing the package lists failed: " + upd.Error
+			writeJSON(w, http.StatusOK, upd)
+			return
+		}
+		refreshOutput = strings.TrimSpace(upd.Output)
+	}
+
 	result := s.pkgManager.Upgrade(req.Packages)
+	if refreshOutput != "" {
+		result.Output = refreshOutput + "\n\n" + result.Output
+	}
+	packages.InvalidateRebootCache()
 	s.pkgManager.RefreshStatus(false)
 	writeJSON(w, http.StatusOK, result)
 }
@@ -672,18 +735,28 @@ func (s *Server) handleFilesBrowse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	path := r.URL.Query().Get("path")
-	if path == "" {
-		path = sessionFrom(r).Home
-		if path == "" {
-			path = "/"
-		}
-	}
-
 	actor, ok := s.actorFor(w, r)
 	if !ok {
 		return
 	}
-	out, err := actor.Output(r.Context(), "browse", path)
+
+	// Without a path, start at the root of the server, or at the user's home
+	// directory when the root cannot be listed.
+	candidates := []string{path}
+	if path == "" {
+		candidates = []string{"/"}
+		if home := sessionFrom(r).Home; home != "" && home != "/" {
+			candidates = append(candidates, home)
+		}
+	}
+
+	var out []byte
+	var err error
+	for _, p := range candidates {
+		if out, err = actor.Output(r.Context(), "browse", p); err == nil {
+			break
+		}
+	}
 	if err != nil {
 		writeFileError(w, err)
 		return
@@ -1008,7 +1081,7 @@ func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 	out.begin() // an empty file never wrote a byte
 }
 
-// handleFilesPinned returns pinned directories.
+// handleFilesPinned returns the signed-in user's pinned folders.
 func (s *Server) handleFilesPinned(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -1016,31 +1089,21 @@ func (s *Server) handleFilesPinned(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"pinned": s.fileManager.GetPinned(),
+		"pinned": s.pins.Get(sessionFrom(r).Username),
 	})
 }
 
-// handleFilesPinnedAdd adds a pinned directory.
+// handleFilesPinnedAdd pins a folder for the signed-in user.
 func (s *Server) handleFilesPinnedAdd(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
-		return
-	}
-
-	var req struct {
-		Path string `json:"path"`
-	}
-	body, _ := ioutil.ReadAll(r.Body)
-	json.Unmarshal(body, &req)
-
-	s.fileManager.AddPinned(req.Path)
-	s.fileManager.SavePinned()
-
-	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+	s.changePins(w, r, s.pins.Add)
 }
 
-// handleFilesPinnedRemove removes a pinned directory.
+// handleFilesPinnedRemove unpins a folder for the signed-in user.
 func (s *Server) handleFilesPinnedRemove(w http.ResponseWriter, r *http.Request) {
+	s.changePins(w, r, s.pins.Remove)
+}
+
+func (s *Server) changePins(w http.ResponseWriter, r *http.Request, change func(username, path string) error) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
@@ -1049,13 +1112,19 @@ func (s *Server) handleFilesPinnedRemove(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Path string `json:"path"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
-	json.Unmarshal(body, &req)
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
 
-	s.fileManager.RemovePinned(req.Path)
-	s.fileManager.SavePinned()
+	user := sessionFrom(r).Username
+	if err := change(user, req.Path); err != nil {
+		writeFileError(w, err)
+		return
+	}
 
-	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"pinned": s.pins.Get(user)})
 }
 
 // handleDisksList lists block devices.

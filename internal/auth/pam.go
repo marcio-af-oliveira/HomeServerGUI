@@ -89,21 +89,33 @@ func (v *Verifier) AccountValid(username string, uid int) bool {
 // (GID 0), either as its primary group or as a listed member in /etc/group.
 // It reads the files on every call, so changes take effect immediately.
 func (v *Verifier) InRootGroup(username string) bool {
+	return v.memberOf(username, func(_, gid string) bool { return gid == "0" })
+}
+
+// InGroup reports whether the account belongs to the named group (primary or
+// supplementary). A group that does not exist never matches.
+func (v *Verifier) InGroup(username, group string) bool {
+	return v.memberOf(username, func(name, _ string) bool { return name == group })
+}
+
+func (v *Verifier) memberOf(username string, match func(name, gid string) bool) bool {
 	u, err := user.Lookup(username)
 	if err != nil {
 		return false
 	}
-	if u.Gid == "0" {
-		return true
-	}
-
 	data, err := os.ReadFile(v.groupPath)
 	if err != nil {
 		return false
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		parts := strings.Split(line, ":")
-		if len(parts) < 4 || parts[2] != "0" {
+		if len(parts) < 3 || !match(parts[0], parts[2]) {
+			continue
+		}
+		if u.Gid == parts[2] {
+			return true
+		}
+		if len(parts) < 4 {
 			continue
 		}
 		for _, member := range strings.Split(parts[3], ",") {

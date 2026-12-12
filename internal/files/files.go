@@ -1,7 +1,6 @@
 package files
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -9,20 +8,17 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 )
 
-// FileManager handles filesystem operations used by API handlers.
+// FileManager handles filesystem operations. It is used inside the helper
+// process that runs as the signed-in user.
 type FileManager struct {
-	root       string
-	pinnedPath string
-	mu         sync.Mutex
-	pinned     []string
+	root string
 }
 
-// NewFileManager creates a file manager.
-func NewFileManager(pinnedPath string) *FileManager {
-	return &FileManager{root: "/", pinnedPath: pinnedPath, pinned: []string{}}
+// NewFileManager creates a file manager rooted at "/".
+func NewFileManager() *FileManager {
+	return &FileManager{root: "/"}
 }
 
 // Browse lists entries for a directory path.
@@ -252,89 +248,3 @@ func (m *FileManager) resolvePath(path string, allowNotExist bool) (string, erro
 	return target, nil
 }
 
-// LoadPinned loads pinned paths from disk.
-func (m *FileManager) LoadPinned() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	data, err := os.ReadFile(m.pinnedPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			m.pinned = []string{}
-			return nil
-		}
-		return err
-	}
-
-	if len(data) == 0 {
-		m.pinned = []string{}
-		return nil
-	}
-
-	var paths []string
-	if err := jsonUnmarshal(data, &paths); err != nil {
-		return err
-	}
-	m.pinned = paths
-	return nil
-}
-
-// SavePinned persists pinned paths to disk.
-func (m *FileManager) SavePinned() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	data, err := jsonMarshalIndent(m.pinned)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(m.pinnedPath), 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(m.pinnedPath, data, 0644)
-}
-
-// GetPinned returns a copy of pinned paths.
-func (m *FileManager) GetPinned() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, len(m.pinned))
-	copy(out, m.pinned)
-	return out
-}
-
-// AddPinned adds a path to the pinned set.
-func (m *FileManager) AddPinned(path string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	clean := filepath.Clean(path)
-	for _, p := range m.pinned {
-		if p == clean {
-			return
-		}
-	}
-	m.pinned = append(m.pinned, clean)
-	sort.Strings(m.pinned)
-}
-
-// RemovePinned removes a path from the pinned set.
-func (m *FileManager) RemovePinned(path string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	clean := filepath.Clean(path)
-	filtered := m.pinned[:0]
-	for _, p := range m.pinned {
-		if p != clean {
-			filtered = append(filtered, p)
-		}
-	}
-	m.pinned = append([]string{}, filtered...)
-}
-
-func jsonUnmarshal(data []byte, v interface{}) error {
-	return json.Unmarshal(data, v)
-}
-
-func jsonMarshalIndent(v interface{}) ([]byte, error) {
-	return json.MarshalIndent(v, "", "  ")
-}
