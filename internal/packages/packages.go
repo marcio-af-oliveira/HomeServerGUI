@@ -1,12 +1,36 @@
 package packages
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
+
+const (
+	quickTimeout = 2 * time.Minute
+	longTimeout  = 45 * time.Minute
+)
+
+// run executes a command with a deadline and a non-interactive, locale-neutral
+// environment, so package tools never wait for input and their output stays
+// parseable.
+func run(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=a")
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("timed out after %s", timeout)
+	}
+	return out, err
+}
 
 // PackageManager represents a detected package manager.
 type PackageManager struct {
@@ -57,7 +81,7 @@ func NewManager() *Manager {
 				Command:     "apt-get",
 				UpdateCmd:   []string{"apt-get", "update"},
 				SearchCmd:   []string{"apt", "list", "--installed"},
-				UpgradeCmd:  []string{"apt-get", "-y", "--purge", "autoremove", "&&", "apt-get", "-y", "upgrade"},
+				UpgradeCmd:  []string{"apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "upgrade"},
 				ListCmd:     []string{"apt", "list", "--installed"},
 				Available:   commandExists("apt-get"),
 			},
@@ -140,9 +164,10 @@ func (m *Manager) Available() bool {
 	return m.detected.Name != ""
 }
 
-// validatePackageName ensures a package name contains only safe characters.
+// validatePackageName ensures a package name contains only safe characters and
+// cannot be mistaken for a command-line option.
 func validatePackageName(name string) bool {
-	return allowedPackageChars.MatchString(name)
+	return !strings.HasPrefix(name, "-") && allowedPackageChars.MatchString(name)
 }
 
 // Update refreshes package repositories.
@@ -163,7 +188,7 @@ func (m *Manager) Update() UpdateResult {
 		filtered = append(filtered, p)
 	}
 
-	output, err := exec.Command(filtered[0], filtered[1:]...).CombinedOutput()
+	output, err := run(longTimeout, filtered[0], filtered[1:]...)
 	if err != nil {
 		return UpdateResult{
 			Success: false,
@@ -184,13 +209,41 @@ func (m *Manager) List() ([]Package, error) {
 		return nil, fmt.Errorf("no package manager detected")
 	}
 
+	if m.detected.Name == "apt" {
+		return listDpkg()
+	}
+
 	cmdParts := m.detected.ListCmd
-	output, err := exec.Command(cmdParts[0], cmdParts[1:]...).CombinedOutput()
+	output, err := run(quickTimeout, cmdParts[0], cmdParts[1:]...)
 	if err != nil {
 		return nil, err
 	}
 
 	return m.parsePackageList(string(output), m.detected.Name)
+}
+
+// listDpkg lists installed Debian packages. dpkg-query is used instead of
+// parsing `apt list`, whose output is not stable and varies per package state.
+func listDpkg() ([]Package, error) {
+	out, err := run(quickTimeout, "dpkg-query", "-W", "-f", "${db:Status-Abbrev}\t${Package}\t${Version}\t${binary:Summary}\n")
+	if err != nil {
+		return nil, fmt.Errorf("dpkg-query failed: %v", err)
+	}
+
+	pkgs := []Package{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.SplitN(line, "\t", 4)
+		if len(f) < 3 || !strings.HasPrefix(f[0], "ii") {
+			continue
+		}
+		p := Package{Name: f[1], Version: f[2], Status: "installed"}
+		if len(f) == 4 {
+			p.Description = f[3]
+		}
+		pkgs = append(pkgs, p)
+	}
+	sort.Slice(pkgs, func(i, j int) bool { return pkgs[i].Name < pkgs[j].Name })
+	return pkgs, nil
 }
 
 // parsePackageList parses package manager output into Package structs.
@@ -316,7 +369,7 @@ func (m *Manager) Search(query string) ([]Package, error) {
 		searchCmd = m.detected.SearchCmd
 	}
 
-	output, err := exec.Command(searchCmd[0], searchCmd[1:]...).CombinedOutput()
+	output, err := run(quickTimeout, searchCmd[0], searchCmd[1:]...)
 	if err != nil {
 		return nil, err
 	}
@@ -340,9 +393,9 @@ func (m *Manager) parseSearchResults(output, pmName, query string) ([]Package, e
 			if matches := aptRe.FindStringSubmatch(line); matches != nil {
 				packages = append(packages, Package{
 					Name:        matches[1],
-					Version:     matches[2],
+					Version:     matches[3],
 					Status:      "available",
-					Repository:  matches[4],
+					Repository:  matches[2],
 				})
 			}
 		case "pacman":
@@ -395,7 +448,7 @@ func (m *Manager) Upgrade(specificPackages []string) UpdateResult {
 	switch m.detected.Name {
 	case "apt":
 		if len(specificPackages) > 0 {
-			cmd = append([]string{"apt-get", "-y", "install"}, specificPackages...)
+			cmd = append([]string{"apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade"}, specificPackages...)
 		} else {
 			cmd = m.detected.UpgradeCmd
 		}
@@ -436,7 +489,7 @@ func (m *Manager) Upgrade(specificPackages []string) UpdateResult {
 		filtered = append(filtered, p)
 	}
 
-	output, err := exec.Command(filtered[0], filtered[1:]...).CombinedOutput()
+	output, err := run(longTimeout, filtered[0], filtered[1:]...)
 	pkgCount := len(specificPackages)
 	if pkgCount == 0 {
 		pkgCount = 1
@@ -464,10 +517,12 @@ func (m *Manager) CheckUpdates() ([]Package, error) {
 		return nil, fmt.Errorf("no package manager detected")
 	}
 
+	if m.detected.Name == "apt" {
+		return checkAptUpdates()
+	}
+
 	var checkCmd []string
 	switch m.detected.Name {
-	case "apt":
-		checkCmd = []string{"apt", "list", "--upgradable"}
 	case "dnf", "yum":
 		checkCmd = []string{"dnf", "list", "updates"}
 	case "pacman":
@@ -480,10 +535,36 @@ func (m *Manager) CheckUpdates() ([]Package, error) {
 		checkCmd = m.detected.ListCmd
 	}
 
-	output, err := exec.Command(checkCmd[0], checkCmd[1:]...).CombinedOutput()
+	output, err := run(quickTimeout, checkCmd[0], checkCmd[1:]...)
 	if err != nil {
 		// Non-zero exit doesn't necessarily mean failure (e.g., no updates available)
 	}
 
 	return m.parsePackageList(string(output), m.detected.Name)
+}
+
+// aptUpgradable matches `name/suite version arch [upgradable from: old]`.
+var aptUpgradable = regexp.MustCompile(`^([^/\s]+)/(\S+)\s+(\S+)\s+(\S+)\s+\[upgradable from: ([^\]]+)\]`)
+
+// checkAptUpdates lists packages that `apt-get upgrade` would update, based on
+// the current package index (run Update first to refresh it).
+func checkAptUpdates() ([]Package, error) {
+	out, err := run(quickTimeout, "apt", "list", "--upgradable")
+	if err != nil && len(out) == 0 {
+		return nil, err
+	}
+
+	pkgs := []Package{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if m := aptUpgradable.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			pkgs = append(pkgs, Package{
+				Name:        m[1],
+				Version:     m[3],
+				Status:      "upgradable",
+				Repository:  m[2],
+				Description: "from " + m[5],
+			})
+		}
+	}
+	return pkgs, nil
 }

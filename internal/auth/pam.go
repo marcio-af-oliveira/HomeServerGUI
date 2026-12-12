@@ -40,8 +40,8 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 // ErrAccountDisabled is returned when the account is locked or expired.
 var ErrAccountDisabled = errors.New("account is disabled")
 
-// ErrInsufficientPrivileges is returned when the user lacks sudo/root access.
-var ErrInsufficientPrivileges = errors.New("insufficient privileges")
+// ErrRootOnly is returned for every account other than root (UID 0).
+var ErrRootOnly = errors.New("only the root user can sign in")
 
 // shadowEntry represents a line from /etc/shadow.
 type shadowEntry struct {
@@ -56,75 +56,57 @@ type shadowEntry struct {
 	Reserved string
 }
 
-// Verifier authenticates users against /etc/shadow and checks sudo privileges.
+// Verifier authenticates the root account against /etc/shadow.
 type Verifier struct {
 	shadowPath string
-	passwdPath string
-	groupPath  string
 }
 
 // NewVerifier creates a new shadow-based authenticator.
 func NewVerifier() *Verifier {
 	return &Verifier{
 		shadowPath: "/etc/shadow",
-		passwdPath: "/etc/passwd",
-		groupPath:  "/etc/group",
 	}
 }
 
-// Identity describes a verified Linux account and the role derived from it.
+// Identity describes the verified account.
 type Identity struct {
 	Username string
 	UID      int
-	GID      int
 	Home     string
-	// Admin is true for root and members of the sudo, wheel or admin groups.
-	Admin bool
 }
 
 // Authenticate verifies a username/password combination against the host's
-// Linux account database. Any valid, unlocked, unexpired account passes;
-// use Identity to find out which role it gets.
-func (v *Verifier) Authenticate(username, password string) error {
+// Linux account database. Only the root account (UID 0) may sign in. That is
+// checked before the password is examined, so no other account's password can
+// be tried, and unknown and non-root names get the same answer.
+func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 	if !validUsername.MatchString(username) || password == "" ||
 		len(password) > maxPasswordLen || strings.ContainsRune(password, 0) {
-		return ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 
-	entry, err := v.getShadowEntry(username)
+	u, err := user.Lookup(username)
+	if err != nil || u.Uid != "0" {
+		return nil, ErrRootOnly
+	}
+
+	entry, err := v.getShadowEntry(u.Username)
 	if err != nil {
-		return ErrInvalidCredentials
+		return nil, ErrInvalidCredentials
 	}
 
 	if entry.Password == "" || strings.HasPrefix(entry.Password, "!") || strings.HasPrefix(entry.Password, "*") {
-		return ErrAccountDisabled
+		return nil, ErrAccountDisabled
 	}
 	if accountExpired(entry) {
-		return ErrAccountDisabled
+		return nil, ErrAccountDisabled
 	}
 
-	if !v.verifyPassword(username, password, entry.Password) {
-		return ErrInvalidCredentials
+	if !v.verifyPassword(u.Username, password, entry.Password) {
+		return nil, ErrInvalidCredentials
 	}
 
-	return nil
-}
-
-// Identity resolves the account details and role of an already authenticated user.
-func (v *Verifier) Identity(username string) (*Identity, error) {
-	u, err := user.Lookup(username)
-	if err != nil {
-		return nil, err
-	}
-	uid, _ := strconv.Atoi(u.Uid)
-	gid, _ := strconv.Atoi(u.Gid)
-	return &Identity{
-		Username: u.Username,
-		UID:      uid,
-		GID:      gid,
-		Home:     u.HomeDir,
-		Admin:    v.hasSudoAccess(username),
-	}, nil
+	return &Identity{Username: u.Username, UID: 0, Home: u.HomeDir}, nil
 }
 
 // accountExpired reports whether the shadow account-expiry date has passed.
@@ -297,64 +279,6 @@ func subtleCompare(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// hasSudoAccess checks if the user is root (UID 0) or a member of the sudo group.
-func (v *Verifier) hasSudoAccess(username string) bool {
-	u, err := user.Lookup(username)
-	if err != nil {
-		return false
-	}
-
-	uid, _ := strconv.Atoi(u.Uid)
-	if uid == 0 {
-		return true
-	}
-
-	sudoGroups := []string{"sudo", "wheel", "admin"}
-	for _, g := range sudoGroups {
-		if v.isUserInGroup(username, g) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// isUserInGroup checks if a user is a member of a group (primary or supplementary).
-func (v *Verifier) isUserInGroup(username, groupName string) bool {
-	g, err := user.LookupGroup(groupName)
-	if err != nil {
-		return false
-	}
-
-	u, err := user.Lookup(username)
-	if err == nil && u.Gid == g.Gid {
-		return true
-	}
-
-	data, err := os.ReadFile(v.groupPath)
-	if err != nil {
-		return false
-	}
-
-	lines := strings.Split(string(data), "\n")
-	for _, line := range lines {
-		parts := strings.Split(line, ":")
-		if len(parts) < 4 {
-			continue
-		}
-		if parts[0] == groupName {
-			members := strings.Split(parts[3], ",")
-			for _, m := range members {
-				if m == username {
-					return true
-				}
-			}
-		}
-	}
-
-	return false
-}
-
 // Session represents an authenticated user session.
 type Session struct {
 	TokenID   string    `json:"-"`
@@ -363,8 +287,6 @@ type Session struct {
 	Home      string    `json:"home"`
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
-	// IsSudoer marks an administrator (root or sudo/wheel/admin group member).
-	IsSudoer bool `json:"is_sudoer"`
 }
 
 // SessionManager manages user sessions in memory with thread safety.
@@ -411,7 +333,6 @@ func (m *SessionManager) Create(id *Identity) *Session {
 		Home:      id.Home,
 		ExpiresAt: now.Add(m.timeout),
 		CreatedAt: now,
-		IsSudoer:  id.Admin,
 	}
 	m.sessions[token] = sess
 	return sess

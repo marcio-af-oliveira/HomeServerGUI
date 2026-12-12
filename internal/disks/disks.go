@@ -86,18 +86,15 @@ func (m *Manager) ListBlockDevices() ([]BlockDevice, error) {
 	return devices, nil
 }
 
+// lsblkPair matches one KEY="value" pair of `lsblk -P` output. Values may
+// contain spaces (MODEL, LABEL), so the line cannot be split on whitespace.
+var lsblkPair = regexp.MustCompile(`([A-Z0-9_]+)="([^"]*)"`)
+
 // parseLSBlkLine parses a single lsblk -P output line.
 func parseLSBlkLine(line string) *BlockDevice {
 	fields := make(map[string]string)
-	for _, part := range strings.Fields(line) {
-		eqIdx := strings.Index(part, "=")
-		if eqIdx == -1 {
-			continue
-		}
-		key := part[:eqIdx]
-		val := part[eqIdx+1:]
-		val = strings.Trim(val, `"`)
-		fields[key] = val
+	for _, m := range lsblkPair.FindAllStringSubmatch(line, -1) {
+		fields[m[1]] = m[2]
 	}
 
 	name, ok := fields["NAME"]
@@ -145,11 +142,11 @@ func parseSize(sizeStr string) uint64 {
 		multiplier = 1024 * 1024 * 1024 * 1024
 		numStr = sizeStr[:len(sizeStr)-1]
 	}
-	val, err := strconv.ParseUint(numStr, 10, 64)
-	if err != nil {
+	val, err := strconv.ParseFloat(numStr, 64)
+	if err != nil || val < 0 {
 		return 0
 	}
-	return val * multiplier
+	return uint64(val * float64(multiplier))
 }
 
 // ListDiskUsage returns filesystem usage using df.
@@ -198,7 +195,7 @@ func (m *Manager) Mount(device, mountPoint string) error {
 	if err := os.MkdirAll(cleanMount, 0755); err != nil {
 		return err
 	}
-	return exec.Command("mount", device, cleanMount).Run()
+	return runCmd("mount", device, cleanMount)
 }
 
 // Unmount unmounts a mount point with validation.
@@ -206,7 +203,20 @@ func (m *Manager) Unmount(mountPoint string) error {
 	if !validMountPoint.MatchString(mountPoint) {
 		return fmt.Errorf("invalid mount point: %s", mountPoint)
 	}
-	return exec.Command("umount", mountPoint).Run()
+	return runCmd("umount", mountPoint)
+}
+
+// runCmd runs a command and turns a failure into an error carrying the
+// command's own message (e.g. "target is busy") instead of "exit status 32".
+func runCmd(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+		return err
+	}
+	return nil
 }
 
 // ListFstab returns all /etc/fstab entries.

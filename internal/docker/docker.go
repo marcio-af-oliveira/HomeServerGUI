@@ -186,40 +186,36 @@ func (m *Manager) ListContainers(all bool) ([]Container, error) {
 	return containers, nil
 }
 
-// StartContainer starts a container.
-func (m *Manager) StartContainer(id string) *ContainerAction {
+// containerAction runs `docker <verb> <id>`; on failure the message is docker's
+// own output (e.g. "No such container") rather than "exit status 1".
+func (m *Manager) containerAction(verb, id, okMessage string) *ContainerAction {
 	if !validateContainerID(id) {
 		return &ContainerAction{Success: false, Message: "invalid container ID"}
 	}
-	err := exec.Command("docker", "start", id).Run()
+	out, err := exec.Command("docker", verb, id).CombinedOutput()
 	if err != nil {
-		return &ContainerAction{Success: false, Message: err.Error()}
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return &ContainerAction{Success: false, Message: msg}
 	}
-	return &ContainerAction{Success: true, Message: "Container started"}
+	return &ContainerAction{Success: true, Message: okMessage}
+}
+
+// StartContainer starts a container.
+func (m *Manager) StartContainer(id string) *ContainerAction {
+	return m.containerAction("start", id, "Container started")
 }
 
 // StopContainer stops a container.
 func (m *Manager) StopContainer(id string) *ContainerAction {
-	if !validateContainerID(id) {
-		return &ContainerAction{Success: false, Message: "invalid container ID"}
-	}
-	err := exec.Command("docker", "stop", id).Run()
-	if err != nil {
-		return &ContainerAction{Success: false, Message: err.Error()}
-	}
-	return &ContainerAction{Success: true, Message: "Container stopped"}
+	return m.containerAction("stop", id, "Container stopped")
 }
 
 // RestartContainer restarts a container.
 func (m *Manager) RestartContainer(id string) *ContainerAction {
-	if !validateContainerID(id) {
-		return &ContainerAction{Success: false, Message: "invalid container ID"}
-	}
-	err := exec.Command("docker", "restart", id).Run()
-	if err != nil {
-		return &ContainerAction{Success: false, Message: err.Error()}
-	}
-	return &ContainerAction{Success: true, Message: "Container restarted"}
+	return m.containerAction("restart", id, "Container restarted")
 }
 
 // GetContainerLogs returns container logs.
