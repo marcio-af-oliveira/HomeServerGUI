@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"mime"
@@ -890,7 +891,7 @@ func (s *Server) handleFilesCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path string `json:"path"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -915,7 +916,7 @@ func (s *Server) handleFilesMkdir(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path string `json:"path"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -940,7 +941,7 @@ func (s *Server) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path string `json:"path"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -966,7 +967,7 @@ func (s *Server) handleFilesRename(w http.ResponseWriter, r *http.Request) {
 		OldPath string `json:"old_path"`
 		NewPath string `json:"new_path"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -992,7 +993,7 @@ func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request) {
 		Src string `json:"src"`
 		Dst string `json:"dst"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -1018,7 +1019,7 @@ func (s *Server) handleFilesChmod(w http.ResponseWriter, r *http.Request) {
 		Path string `json:"path"`
 		Mode string `json:"mode"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -1045,7 +1046,7 @@ func (s *Server) handleFilesChown(w http.ResponseWriter, r *http.Request) {
 		UID  int    `json:"uid"`
 		GID  int    `json:"gid"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	actor, ok := s.actorFor(w, r)
@@ -1225,7 +1226,7 @@ func (s *Server) handleDisksMount(w http.ResponseWriter, r *http.Request) {
 		Device     string `json:"device"`
 		MountPoint string `json:"mount_point"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	if err := s.diskManager.Mount(req.Device, req.MountPoint); err != nil {
@@ -1246,7 +1247,7 @@ func (s *Server) handleDisksUnmount(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		MountPoint string `json:"mount_point"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	if err := s.diskManager.Unmount(req.MountPoint); err != nil {
@@ -1274,7 +1275,7 @@ func (s *Server) handleDisksFstab(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req disks.FstabEntry
-		body, _ := ioutil.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
 
 		if err := s.diskManager.AddFstabEntry(req); err != nil {
@@ -1292,7 +1293,7 @@ func (s *Server) handleDisksFstab(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			MountPoint string `json:"mount_point"`
 		}
-		body, _ := ioutil.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
 
 		if err := s.diskManager.RemoveFstabEntry(req.MountPoint); err != nil {
@@ -1332,7 +1333,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			HomeDir  string   `json:"home_dir"`
 			Groups   []string `json:"groups"`
 		}
-		body, _ := ioutil.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
 
 		if err := s.userManager.CreateUser(req.Username, req.Password, req.Shell, req.HomeDir, req.Groups); err != nil {
@@ -1346,7 +1347,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			Username     string `json:"username"`
 			RemoveHome   bool   `json:"remove_home"`
 		}
-		body, _ := ioutil.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
 
 		if err := s.userManager.DeleteUser(req.Username, req.RemoveHome); err != nil {
@@ -1361,7 +1362,7 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 			Shell    string `json:"shell"`
 			Password string `json:"password"`
 		}
-		body, _ := ioutil.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
 
 		if req.Shell != "" {
@@ -1442,7 +1443,7 @@ func (s *Server) handleDockerStart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	result := s.dockerManager.StartContainer(req.ID)
@@ -1459,7 +1460,7 @@ func (s *Server) handleDockerStop(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	result := s.dockerManager.StopContainer(req.ID)
@@ -1476,7 +1477,7 @@ func (s *Server) handleDockerRestart(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID string `json:"id"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
+	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
 	result := s.dockerManager.RestartContainer(req.ID)
