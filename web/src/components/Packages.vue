@@ -1,5 +1,16 @@
 <template>
   <div class="space-y-4">
+    <div class="card flex items-center gap-3" role="status">
+      <span class="chip"><Icon :name="updates.length ? 'download' : 'package'" :size="20" /></span>
+      <div class="min-w-0 flex-1">
+        <p class="font-medium">{{ headline }}</p>
+        <p class="text-xs text-muted-foreground">{{ updateInfo }}</p>
+      </div>
+    </div>
+    <p v-if="status.error" role="alert" class="text-xs text-red-600 dark:text-red-400">
+      The last background check reported: {{ status.error }}
+    </p>
+
     <div class="flex flex-wrap items-center gap-2">
       <div class="flex gap-1" role="group" aria-label="Package list">
         <button type="button" class="btn" :class="{ 'btn-primary': mode === 'installed' }" :aria-pressed="mode === 'installed'" @click="mode = 'installed'">
@@ -14,10 +25,10 @@
       </div>
 
       <div class="ml-auto flex flex-wrap gap-2">
-        <button type="button" class="btn" :disabled="!!busy" @click="refreshIndex">
+        <button type="button" class="btn" :disabled="!!busy || !canManage" @click="refreshIndex">
           <Icon name="refresh-cw" :size="16" /> Refresh package lists
         </button>
-        <button type="button" class="btn btn-primary" :disabled="!!busy || !updates.length" @click="upgrade([])">
+        <button type="button" class="btn btn-primary" :disabled="!!busy || !canManage || !updates.length" @click="upgrade([])">
           <Icon name="download" :size="16" /> Upgrade all
         </button>
       </div>
@@ -37,6 +48,9 @@
     </form>
 
     <p v-if="manager" class="text-xs text-muted-foreground">Package manager: {{ manager }}</p>
+    <p v-if="!canManage" class="text-xs text-muted-foreground">
+      Refreshing the lists and upgrading packages needs membership of the root group.
+    </p>
     <p v-if="busy" role="status" class="card text-sm">{{ busy }} This can take several minutes; keep this page open.</p>
     <p v-if="error" role="alert" class="card border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
 
@@ -77,7 +91,7 @@
               <button
                 type="button"
                 class="icon-btn"
-                :disabled="!!busy"
+                :disabled="!!busy || !canManage"
                 :title="`Upgrade ${p.name}`"
                 :aria-label="`Upgrade ${p.name}`"
                 @click="upgrade([p.name])"
@@ -96,11 +110,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import Icon from './Icon.vue'
+import { useAuthStore } from '../store/auth'
 
 const MAX_ROWS = 300
+
+const auth = useAuthStore()
+const canManage = computed(() => !!auth.user?.privileged)
+
+// Result of the server's background check (see Settings > Check for package updates).
+const status = ref({ checked_at: null, checking: false, error: '', interval_minutes: 0 })
+let pollTimer = null
 
 const mode = ref('installed')
 const installed = ref([])
@@ -128,7 +150,7 @@ const filtered = computed(() => {
 const visible = computed(() => filtered.value.slice(0, MAX_ROWS))
 const hiddenCount = computed(() => filtered.value.length - visible.value.length)
 const emptyText = computed(() =>
-  mode.value === 'updates' ? 'No updates found. Refresh the package lists to check again.' : 'No packages found.'
+  mode.value === 'updates' ? 'No updates found.' : 'No packages found.'
 )
 
 const detail = (p) => (mode.value === 'updates' ? `${p.repository} (${p.description})` : p.description || p.repository || '')
@@ -142,7 +164,41 @@ async function loadInstalled() {
 async function loadUpdates() {
   const { data } = await axios.get('/api/packages/updates')
   updates.value = data.updates ?? []
+  status.value = {
+    checked_at: data.checked_at,
+    checking: !!data.checking,
+    error: data.error || '',
+    interval_minutes: data.interval_minutes ?? 0,
+  }
+  // A check is running on the server: look again shortly.
+  clearTimeout(pollTimer)
+  if (status.value.checking) {
+    pollTimer = setTimeout(() => loadUpdates().catch(() => {}), 5000)
+  }
 }
+
+const formatInterval = (min) => {
+  if (min % 1440 === 0) return min === 1440 ? 'day' : `${min / 1440} days`
+  if (min % 60 === 0) return min === 60 ? 'hour' : `${min / 60} hours`
+  return `${min} minutes`
+}
+
+const headline = computed(() => {
+  if (loading.value) return 'Checking for updates...'
+  if (!status.value.checked_at) return status.value.checking ? 'Checking for updates...' : 'Not checked yet'
+  const n = updates.value.length
+  if (n) return `${n} update${n === 1 ? '' : 's'} available`
+  return 'Everything is up to date'
+})
+
+const updateInfo = computed(() => {
+  const parts = []
+  if (status.value.checked_at) parts.push(`Last checked ${new Date(status.value.checked_at).toLocaleString()}.`)
+  if (status.value.checking) parts.push('A check is running now.')
+  const m = status.value.interval_minutes
+  parts.push(m ? `Checked automatically every ${formatInterval(m)}.` : 'Automatic checking is off.')
+  return parts.join(' ')
+})
 
 async function loadAll() {
   loading.value = true
@@ -209,4 +265,5 @@ async function upgrade(names) {
 }
 
 onMounted(loadAll)
+onBeforeUnmount(() => clearTimeout(pollTimer))
 </script>
