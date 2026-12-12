@@ -2,6 +2,23 @@
   <div class="max-w-2xl">
     <form class="card space-y-5 p-5" @submit.prevent="saveSettings">
       <div>
+        <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium">
+          <input
+            v-model="themeStore.darkMode"
+            type="checkbox"
+            class="h-4 w-4 cursor-pointer rounded border-border accent-primary"
+          />
+          Dark mode
+        </label>
+        <p class="mt-1 text-xs text-muted-foreground">Applies to this browser only.</p>
+      </div>
+
+      <p v-if="!canEdit" role="status" class="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+        The settings below are shared by everyone and can only be changed by members of the root group.
+      </p>
+
+      <fieldset :disabled="!canEdit" class="m-0 min-w-0 space-y-5 border-0 p-0">
+      <div>
         <label for="s-title" class="mb-2 block text-sm font-medium">Page title / server name</label>
         <input
           id="s-title"
@@ -25,14 +42,13 @@
       </div>
 
       <div>
-        <label class="inline-flex cursor-pointer items-center gap-2 text-sm font-medium">
-          <input
-            v-model="themeStore.darkMode"
-            type="checkbox"
-            class="h-4 w-4 cursor-pointer rounded border-border accent-primary"
-          />
-          Dark mode
-        </label>
+        <label for="s-pkg" class="mb-2 block text-sm font-medium">Check for package updates</label>
+        <select id="s-pkg" v-model.number="settings.packagesMinutes" class="field w-full">
+          <option v-for="o in intervalOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+        </select>
+        <p class="mt-1 text-xs text-muted-foreground">
+          The package lists are refreshed in the background, so the Packages page already knows what can be upgraded.
+        </p>
       </div>
 
       <div>
@@ -51,7 +67,9 @@
         </p>
       </div>
 
-      <div class="flex items-center gap-3 border-t border-border pt-4">
+      </fieldset>
+
+      <div v-if="canEdit" class="flex items-center gap-3 border-t border-border pt-4">
         <button
           type="submit"
           :disabled="saving"
@@ -67,26 +85,51 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import axios from 'axios'
+import { useAuthStore } from '../store/auth'
+import { useBrandingStore } from '../store/branding'
 import { useThemeStore } from '../store/theme'
+import { applyAccent } from '../utils/color'
 
 const themeStore = useThemeStore()
+const branding = useBrandingStore()
+const auth = useAuthStore()
+const canEdit = computed(() => !!auth.user?.privileged)
 
 const settings = ref({
-  title: 'HomeServerUI',
-  accentColor: '#3b82f6',
+  title: branding.title,
+  accentColor: branding.accentColor,
   port: '8080',
   sessionTimeout: 0,
+  packagesMinutes: 360,
 })
 const saving = ref(false)
 const status = ref('')
 
+const presets = [
+  { value: 0, label: 'Never (manual only)' },
+  { value: 15, label: 'Every 15 minutes' },
+  { value: 30, label: 'Every 30 minutes' },
+  { value: 60, label: 'Every hour' },
+  { value: 180, label: 'Every 3 hours' },
+  { value: 360, label: 'Every 6 hours' },
+  { value: 720, label: 'Every 12 hours' },
+  { value: 1440, label: 'Every day' },
+]
+const intervalOptions = computed(() => {
+  const m = settings.value.packagesMinutes
+  return presets.some((p) => p.value === m) ? presets : [...presets, { value: m, label: `Every ${m} minutes` }]
+})
+
+// Preview the accent colour while it is being chosen.
 watch(
   () => settings.value.accentColor,
-  (color) => document.documentElement.style.setProperty('--accent-color', color),
-  { immediate: true }
+  (color) => applyAccent(color)
 )
+
+// Leaving without saving drops the preview.
+onBeforeUnmount(() => branding.apply())
 
 onMounted(async () => {
   try {
@@ -96,6 +139,7 @@ onMounted(async () => {
       accentColor: data.ui?.accent_color || settings.value.accentColor,
       port: String(data.server?.port ?? settings.value.port),
       sessionTimeout: data.auth?.session_timeout ?? 0,
+      packagesMinutes: data.packages?.check_interval_minutes ?? settings.value.packagesMinutes,
     }
   } catch (e) {
     status.value = e.response?.data?.error || 'Could not load settings.'
@@ -112,7 +156,9 @@ const saveSettings = async () => {
       dark_mode: themeStore.darkMode,
       port: String(settings.value.port),
       session_timeout: settings.value.sessionTimeout,
+      packages_check_minutes: settings.value.packagesMinutes,
     })
+    branding.set({ title: settings.value.title.trim(), accentColor: settings.value.accentColor })
     status.value = 'saved'
   } catch (e) {
     status.value = e.response?.data?.error || 'Failed to save settings.'

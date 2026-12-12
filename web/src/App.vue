@@ -15,7 +15,7 @@
     >
       <div class="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
         <span class="chip"><Icon name="server" :size="22" /></span>
-        <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">HomeServerUI</span>
+        <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">{{ branding.title }}</span>
       </div>
 
       <SidebarNav :items="navItems" :collapsed="ui.collapsed" />
@@ -48,7 +48,7 @@
       >
         <div class="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
           <span class="chip"><Icon name="server" :size="22" /></span>
-          <span class="flex-1 truncate text-lg font-semibold tracking-tight">HomeServerUI</span>
+          <span class="flex-1 truncate text-lg font-semibold tracking-tight">{{ branding.title }}</span>
           <button
             ref="closeButton"
             type="button"
@@ -121,10 +121,6 @@
       <main id="main" tabindex="-1" class="flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8">
         <router-view />
       </main>
-
-      <footer class="border-t border-border px-4 py-4 text-sm text-muted-foreground sm:px-6 lg:px-8">
-        HomeServerUI
-      </footer>
     </div>
   </div>
 </template>
@@ -136,12 +132,14 @@ import Icon from './components/Icon.vue'
 import SidebarNav from './components/SidebarNav.vue'
 import { navItems } from './nav'
 import { useAuthStore } from './store/auth'
+import { useBrandingStore } from './store/branding'
 import { useThemeStore } from './store/theme'
 import { useUiStore } from './store/ui'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const branding = useBrandingStore()
 const themeStore = useThemeStore()
 const ui = useUiStore()
 
@@ -160,7 +158,7 @@ const signOut = async () => {
 const menuButton = ref(null)
 const closeButton = ref(null)
 
-const pageTitle = computed(() => route.meta.title || 'HomeServerUI')
+const pageTitle = computed(() => route.meta.title || branding.title)
 const collapseLabel = computed(() => (ui.collapsed ? 'Expand sidebar' : 'Collapse sidebar'))
 const themeLabel = computed(() => (themeStore.darkMode ? 'Switch to light theme' : 'Switch to dark theme'))
 

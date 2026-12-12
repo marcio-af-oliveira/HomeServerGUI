@@ -4,6 +4,8 @@ import { computed, ref } from 'vue'
 
 interface Me {
   username: string
+  // Member of the root group: may change system-wide settings.
+  privileged: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -16,7 +18,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchMe() {
     try {
       const { data } = await axios.get('/api/auth/me')
-      user.value = { username: data.username }
+      user.value = { username: data.username, privileged: !!data.privileged }
     } catch {
       user.value = null
     } finally {

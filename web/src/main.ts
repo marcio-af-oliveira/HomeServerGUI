@@ -4,6 +4,7 @@ import axios from 'axios'
 import App from './App.vue'
 import { useThemeStore } from './store/theme'
 import { useAuthStore } from './store/auth'
+import { useBrandingStore } from './store/branding'
 import router from './router'
 import './style.css'
 
@@ -25,11 +26,13 @@ axios.interceptors.response.use(undefined, (error) => {
 })
 
 app.use(router)
-app.mount('#app')
+
+// Apply the saved name and accent colour before the first paint of the UI.
+useBrandingStore()
+  .load()
+  .finally(() => app.mount('#app'))
 
 // Initialize theme from persisted storage
 const themeStore = useThemeStore()
 themeStore.initializeFromStorage()
-// Apply saved theme CSS variables
-document.documentElement.style.setProperty('--accent-color', themeStore.accentColor)
 document.documentElement.style.setProperty('--dark-mode', themeStore.darkMode ? 'true' : 'false')

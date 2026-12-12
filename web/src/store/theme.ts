@@ -2,7 +2,6 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 
 export const useThemeStore = defineStore('theme', () => {
-  const accentColor = ref('#3b82f6')
   const darkMode = ref(true)
   const systemPrefersDark = ref(false)
 
@@ -16,7 +15,6 @@ export const useThemeStore = defineStore('theme', () => {
     const saved = localStorage.getItem('homeserver-ui-theme')
     if (saved) {
       const parsed = JSON.parse(saved)
-      accentColor.value = parsed.accentColor || '#3b82f6'
       darkMode.value = parsed.darkMode !== false
     } else {
       darkMode.value = systemPrefersDark.value
@@ -31,9 +29,8 @@ export const useThemeStore = defineStore('theme', () => {
   }
 
   // Save to localStorage on change
-  watch([accentColor, darkMode], () => {
+  watch(darkMode, () => {
     localStorage.setItem('homeserver-ui-theme', JSON.stringify({
-      accentColor: accentColor.value,
       darkMode: darkMode.value,
     }))
   })
@@ -44,7 +41,6 @@ export const useThemeStore = defineStore('theme', () => {
   })
 
   return {
-    accentColor,
     darkMode,
     systemPrefersDark,
     initializeFromStorage,

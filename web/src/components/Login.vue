@@ -4,8 +4,8 @@
       <div class="flex items-center gap-3">
         <span class="chip"><Icon name="server" :size="22" /></span>
         <div>
-          <h1 class="text-lg font-semibold tracking-tight">HomeServerUI</h1>
-          <p class="text-xs text-muted-foreground">Sign in with an account in the root group</p>
+          <h1 class="text-lg font-semibold tracking-tight">{{ branding.title }}</h1>
+          <p class="text-xs text-muted-foreground">Sign in with your Linux account</p>
         </div>
       </div>
 
@@ -59,8 +59,10 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from './Icon.vue'
 import { useAuthStore } from '../store/auth'
+import { useBrandingStore } from '../store/branding'
 
 const auth = useAuthStore()
+const branding = useBrandingStore()
 const route = useRoute()
 const router = useRouter()
 
