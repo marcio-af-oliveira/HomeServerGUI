@@ -5,7 +5,7 @@
         <span class="chip"><Icon name="server" :size="22" /></span>
         <div>
           <h1 class="text-lg font-semibold tracking-tight">HomeServerUI</h1>
-          <p class="text-xs text-muted-foreground">Sign in with your Linux account</p>
+          <p class="text-xs text-muted-foreground">Sign in with the root account</p>
         </div>
       </div>
 
@@ -21,7 +21,6 @@
             autocapitalize="none"
             spellcheck="false"
             required
-            autofocus
           />
         </div>
       </div>
@@ -37,6 +36,7 @@
             class="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3"
             autocomplete="current-password"
             required
+            autofocus
           />
         </div>
       </div>
@@ -64,7 +64,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const username = ref('')
+const username = ref('root')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)

@@ -65,6 +65,22 @@
     @apply inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
   }
 
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-primary {
+    @apply border-transparent bg-primary text-white hover:bg-primary/90;
+  }
+
+  .btn-danger {
+    @apply border-transparent bg-danger text-white hover:bg-danger/90;
+  }
+
+  .field {
+    @apply rounded-lg border border-border bg-background px-3 py-2 text-sm;
+  }
+
   .nav-item {
     @apply flex w-full items-center rounded-md px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
   }

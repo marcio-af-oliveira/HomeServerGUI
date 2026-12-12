@@ -129,7 +129,8 @@ async function load(path) {
     if (!rootPath.value) rootPath.value = data.path
     items.value = data.items ?? []
   } catch (e) {
-    items.value = []
+    // Keep showing the last good directory so the user can still go back.
+    pathInput.value = currentPath.value
     error.value = e.response?.data?.error || 'Could not read this directory.'
   } finally {
     loading.value = false

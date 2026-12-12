@@ -4,8 +4,6 @@ import { computed, ref } from 'vue'
 
 interface Me {
   username: string
-  home: string
-  is_admin: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -14,12 +12,11 @@ export const useAuthStore = defineStore('auth', () => {
   const loaded = ref(false)
 
   const isAuthenticated = computed(() => user.value !== null)
-  const isAdmin = computed(() => user.value?.is_admin === true)
 
   async function fetchMe() {
     try {
       const { data } = await axios.get('/api/auth/me')
-      user.value = { username: data.username, home: data.home, is_admin: !!data.is_admin }
+      user.value = { username: data.username }
     } catch {
       user.value = null
     } finally {
@@ -44,5 +41,5 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  return { user, loaded, isAuthenticated, isAdmin, fetchMe, ensureLoaded, login, logout }
+  return { user, loaded, isAuthenticated, fetchMe, ensureLoaded, login, logout }
 })

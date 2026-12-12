@@ -18,7 +18,7 @@
         <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">HomeServerUI</span>
       </div>
 
-      <SidebarNav :items="visibleNav" :collapsed="ui.collapsed" />
+      <SidebarNav :items="navItems" :collapsed="ui.collapsed" />
 
       <div class="border-t border-border p-2">
         <button
@@ -60,7 +60,7 @@
             <Icon name="x" :size="20" />
           </button>
         </div>
-        <SidebarNav :items="visibleNav" @navigate="closeDrawer" />
+        <SidebarNav :items="navItems" @navigate="closeDrawer" />
       </aside>
     </div>
 
@@ -96,23 +96,14 @@
           >
             <Icon :name="themeStore.darkMode ? 'moon' : 'sun'" :size="18" />
           </button>
-          <router-link
-            v-if="auth.isAdmin"
-            to="/settings"
-            class="icon-btn"
-            title="Settings"
-            aria-label="Settings"
-          >
+          <router-link to="/settings" class="icon-btn" title="Settings" aria-label="Settings">
             <Icon name="settings" :size="18" />
           </router-link>
 
           <div class="ml-2 flex items-center gap-2 border-l border-border pl-3">
-            <span class="hidden items-center gap-1.5 text-sm sm:flex" :title="roleTitle">
+            <span class="hidden items-center gap-1.5 text-sm sm:flex">
               <Icon name="user" :size="16" class="text-muted-foreground" />
               <span class="max-w-[10rem] truncate font-medium">{{ auth.user?.username }}</span>
-              <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">
-                {{ auth.isAdmin ? 'Admin' : 'User' }}
-              </span>
             </span>
             <button
               type="button"
@@ -159,11 +150,6 @@ const ready = ref(false)
 router.isReady().then(() => {
   ready.value = true
 })
-
-const visibleNav = computed(() => navItems.filter((item) => !item.admin || auth.isAdmin))
-const roleTitle = computed(() =>
-  auth.isAdmin ? 'Administrator (root or sudo/wheel/admin group)' : 'Standard user (files limited to home directory)'
-)
 
 const signOut = async () => {
   ui.mobileOpen = false

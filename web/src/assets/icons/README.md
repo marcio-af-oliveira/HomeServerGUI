@@ -32,7 +32,7 @@ theme and look consistent. Mind the licence of any non-Lucide icon.
 
 ## Included icons
 
-arrow-down, arrow-up, clock, container, cpu, download, file, folder,
+arrow-down, arrow-up, clock, container, cpu, download, file, file-text, folder,
 hard-drive, layout-dashboard, lock, log-out, memory-stick, menu, monitor, moon,
-network, package, panel-left-close, panel-left-open, server, settings, sun,
-terminal, user, users, x
+network, package, panel-left-close, panel-left-open, play, plug, refresh-cw,
+rotate-cw, server, settings, square, sun, terminal, unplug, user, users, x
