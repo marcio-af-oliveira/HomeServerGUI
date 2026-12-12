@@ -6,6 +6,7 @@ import Settings from '@/components/Settings.vue'
 import Packages from '@/components/Packages.vue'
 import Disks from '@/components/Disks.vue'
 import Docker from '@/components/Docker.vue'
+import Services from '@/components/Services.vue'
 import Login from '@/components/Login.vue'
 import { useAuthStore } from '@/store/auth'
 
@@ -16,6 +17,7 @@ const routes = [
   { path: '/users', name: 'users', component: Users, meta: { title: 'Users' } },
   { path: '/packages', name: 'packages', component: Packages, meta: { title: 'Packages' } },
   { path: '/disks', name: 'disks', component: Disks, meta: { title: 'Disks' } },
+  { path: '/services', name: 'services', component: Services, meta: { title: 'Services' } },
   { path: '/docker', name: 'docker', component: Docker, meta: { title: 'Docker' } },
   { path: '/settings', name: 'settings', component: Settings, meta: { title: 'Settings' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },

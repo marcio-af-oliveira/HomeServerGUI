@@ -1,8 +1,10 @@
 package packages
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -61,6 +63,13 @@ type UpdateResult struct {
 	Output   string `json:"output"`
 	Error    string `json:"error"`
 	Packages int    `json:"packages"`
+}
+
+// CleanResult represents package cleanup (autoremove) results.
+type CleanResult struct {
+	Success bool   `json:"success"`
+	Output  string `json:"output"`
+	Error   string `json:"error"`
 }
 
 // Manager abstracts package management across different Linux distributions.
@@ -571,4 +580,190 @@ func checkAptUpdates() ([]Package, error) {
 		}
 	}
 	return pkgs, nil
+}
+
+func (m *Manager) cleanCommands(includeCache bool) [][]string {
+	switch m.detected.Name {
+	case "apt":
+		cmds := [][]string{{"apt-get", "autoremove", "-y"}}
+		if includeCache {
+			cmds = append(cmds, []string{"apt-get", "autoclean", "-y"})
+		}
+		return cmds
+	case "dnf", "yum":
+		return [][]string{{"dnf", "autoremove", "-y"}}
+	case "pacman":
+		return nil
+	case "zypper":
+		return [][]string{{"zypper", "remove", "-y", "--clean-deps", "--unneeded"}}
+	case "apk":
+		if includeCache {
+			return [][]string{{"apk", "cache", "clean"}}
+		}
+		return [][]string{}
+	default:
+		return nil
+	}
+}
+
+// Clean performs dependency cleanup for the detected package manager.
+func (m *Manager) Clean(includeCache bool) CleanResult {
+	if !m.Available() {
+		return CleanResult{Success: false, Error: "no package manager detected"}
+	}
+
+	if m.detected.Name == "pacman" {
+		orphans, err := run(quickTimeout, "pacman", "-Qtdq")
+		if err != nil {
+			msg := strings.TrimSpace(string(orphans))
+			if msg == "" {
+				return CleanResult{Success: true, Output: "No orphan packages to remove."}
+			}
+			return CleanResult{Success: false, Output: string(orphans), Error: err.Error()}
+		}
+		lines := strings.Fields(strings.TrimSpace(string(orphans)))
+		if len(lines) == 0 {
+			return CleanResult{Success: true, Output: "No orphan packages to remove."}
+		}
+		for _, p := range lines {
+			if !validatePackageName(p) {
+				return CleanResult{Success: false, Error: "refused unsafe orphan package name: " + p}
+			}
+		}
+		args := append([]string{"-Rns", "--noconfirm"}, lines...)
+		out, rmErr := run(longTimeout, "pacman", args...)
+		if rmErr != nil {
+			return CleanResult{Success: false, Output: string(out), Error: rmErr.Error()}
+		}
+		return CleanResult{Success: true, Output: string(out)}
+	}
+
+	if m.detected.Name == "apk" && !includeCache {
+		return CleanResult{Success: true, Output: "APK has no separate autoremove command. Enable cache cleanup to run `apk cache clean`."}
+	}
+
+	cmds := m.cleanCommands(includeCache)
+	if cmds == nil {
+		return CleanResult{Success: false, Error: "cleanup is not supported for package manager: " + m.detected.Name}
+	}
+
+	out := strings.Builder{}
+	for _, cmd := range cmds {
+		if len(cmd) == 0 {
+			continue
+		}
+		res, err := run(longTimeout, cmd[0], cmd[1:]...)
+		out.WriteString("$ " + strings.Join(cmd, " ") + "\n")
+		out.Write(res)
+		if err != nil {
+			return CleanResult{Success: false, Output: out.String(), Error: err.Error()}
+		}
+		if !strings.HasSuffix(out.String(), "\n") {
+			out.WriteString("\n")
+		}
+	}
+
+	if out.Len() == 0 {
+		out.WriteString("Nothing to clean.")
+	}
+	return CleanResult{Success: true, Output: out.String()}
+}
+
+func (m *Manager) writeLine(w io.Writer, line string) {
+	_, _ = io.WriteString(w, line)
+	if !strings.HasSuffix(line, "\n") {
+		_, _ = io.WriteString(w, "\n")
+	}
+}
+
+func streamCommand(w io.Writer, name string, args ...string) error {
+	cmd := exec.Command(name, args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_MODE=a")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	emit := func(r io.Reader) {
+		s := bufio.NewScanner(r)
+		for s.Scan() {
+			_, _ = io.WriteString(w, s.Text()+"\n")
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		emit(stdout)
+	}()
+	go func() {
+		defer wg.Done()
+		emit(stderr)
+	}()
+	wg.Wait()
+	return cmd.Wait()
+}
+
+// CleanStream executes cleanup and writes logs progressively to w.
+func (m *Manager) CleanStream(w io.Writer, includeCache bool) error {
+	if !m.Available() {
+		return fmt.Errorf("no package manager detected")
+	}
+
+	if m.detected.Name == "pacman" {
+		orphans, err := run(quickTimeout, "pacman", "-Qtdq")
+		if err != nil {
+			msg := strings.TrimSpace(string(orphans))
+			if msg == "" {
+				m.writeLine(w, "No orphan packages to remove.")
+				return nil
+			}
+			return err
+		}
+		lines := strings.Fields(strings.TrimSpace(string(orphans)))
+		if len(lines) == 0 {
+			m.writeLine(w, "No orphan packages to remove.")
+			return nil
+		}
+		for _, p := range lines {
+			if !validatePackageName(p) {
+				return fmt.Errorf("refused unsafe orphan package name: %s", p)
+			}
+		}
+		args := append([]string{"-Rns", "--noconfirm"}, lines...)
+		m.writeLine(w, "$ pacman "+strings.Join(args, " "))
+		return streamCommand(w, "pacman", args...)
+	}
+
+	if m.detected.Name == "apk" && !includeCache {
+		m.writeLine(w, "APK has no separate autoremove command. Enable cache cleanup to run `apk cache clean`.")
+		return nil
+	}
+
+	cmds := m.cleanCommands(includeCache)
+	if cmds == nil {
+		return fmt.Errorf("cleanup is not supported for package manager: %s", m.detected.Name)
+	}
+	if len(cmds) == 0 {
+		m.writeLine(w, "Nothing to clean.")
+		return nil
+	}
+
+	for _, cmd := range cmds {
+		if len(cmd) == 0 {
+			continue
+		}
+		m.writeLine(w, "$ "+strings.Join(cmd, " "))
+		if err := streamCommand(w, cmd[0], cmd[1:]...); err != nil {
+			return err
+		}
+	}
+	return nil
 }

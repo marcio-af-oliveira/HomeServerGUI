@@ -25,6 +25,7 @@ import (
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/files"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/metrics"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/packages"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/services"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/users"
 )
 
@@ -49,6 +50,7 @@ type Server struct {
 	sessionMgr       *auth.SessionManager
 	metricsCollector *metrics.Collector
 	pkgManager       *packages.Manager
+	serviceManager   *services.Manager
 	pins             *files.Pins
 	diskManager      *disks.Manager
 	userManager      *users.Manager
@@ -70,6 +72,7 @@ func New(cfg *config.Config) (*Server, error) {
 		sessionMgr:      auth.NewSessionManager(time.Duration(cfg.Auth.SessionTimeout) * time.Second),
 		metricsCollector: metrics.NewCollector(),
 		pkgManager:      packages.NewManager(),
+		serviceManager:  services.NewManager(),
 		pins:            files.NewPins("/etc/homeserver-ui/pinned.json"),
 		diskManager:     disks.NewManager(),
 		userManager:     users.NewManager(),
@@ -101,6 +104,7 @@ func (s *Server) Start(addr string) error {
 	mux.HandleFunc("/api/packages", s.handlePackages)
 	mux.HandleFunc("/api/packages/update", s.allow(s.handlePackagesUpdate, packageGroups...))
 	mux.HandleFunc("/api/packages/upgrade", s.allow(s.handlePackagesUpgrade, packageGroups...))
+	mux.HandleFunc("/api/packages/clean", s.allow(s.handlePackagesClean, packageGroups...))
 	mux.HandleFunc("/api/packages/search", s.handlePackagesSearch)
 	mux.HandleFunc("/api/packages/updates", s.handlePackagesUpdates)
 
@@ -127,6 +131,13 @@ func (s *Server) Start(addr string) error {
 	mux.HandleFunc("/api/disks/mount", s.privileged(s.handleDisksMount))
 	mux.HandleFunc("/api/disks/unmount", s.privileged(s.handleDisksUnmount))
 	mux.HandleFunc("/api/disks/fstab", s.handleDisksFstab)
+	mux.HandleFunc("/api/disks/partition/create", s.privileged(s.handleDisksCreatePartition))
+	mux.HandleFunc("/api/disks/partition/delete", s.privileged(s.handleDisksDeletePartition))
+	mux.HandleFunc("/api/disks/partition/format", s.privileged(s.handleDisksFormatPartition))
+	mux.HandleFunc("/api/disks/partition/label", s.privileged(s.handleDisksSetLabel))
+	mux.HandleFunc("/api/disks/partition/name", s.privileged(s.handleDisksSetPartName))
+	mux.HandleFunc("/api/disks/tools", s.handleDisksTools)
+	mux.HandleFunc("/api/disks/permissions", s.privileged(s.handleDisksPermissions))
 
 	// User routes
 	mux.HandleFunc("/api/users", s.handleUsers)
@@ -146,6 +157,11 @@ func (s *Server) Start(addr string) error {
 	// System routes
 	mux.HandleFunc("/api/system/reboot-required", s.handleRebootStatus)
 	mux.HandleFunc("/api/system/reboot", s.allow(s.handleReboot, rebootGroups...))
+	mux.HandleFunc("/api/system/network", s.handleSystemNetwork)
+
+	// Systemd services
+	mux.HandleFunc("/api/services", s.handleServices)
+	mux.HandleFunc("/api/services/", s.handleServiceSubresource)
 
 	// WebSocket
 	mux.HandleFunc("/ws", s.handleWebSocket)

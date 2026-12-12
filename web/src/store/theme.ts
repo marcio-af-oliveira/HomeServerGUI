@@ -17,13 +17,13 @@ export const useThemeStore = defineStore('theme', () => {
       const parsed = JSON.parse(saved)
       darkMode.value = parsed.darkMode !== false
     } else {
-      darkMode.value = systemPrefersDark.value
+      darkMode.value = true
     }
     checkSystemPref()
-    // Watch for system changes
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+    // Keep dark as default when no explicit preference was saved.
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (!localStorage.getItem('homeserver-ui-theme')) {
-        darkMode.value = e.matches
+        darkMode.value = true
       }
     })
   }

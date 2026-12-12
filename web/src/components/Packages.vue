@@ -28,6 +28,9 @@
         <button type="button" class="btn" :disabled="!!busy || !canManage" @click="searchForUpdates">
           <Icon name="refresh-cw" :size="16" /> Search for Updates
         </button>
+        <button type="button" class="btn" :disabled="!!busy || !canManage" @click="cleanPackages(false)">
+          <Icon name="trash-2" :size="16" /> Clean Packages
+        </button>
         <button type="button" class="btn btn-primary" :disabled="!!busy || !canManage" @click="upgrade([])">
           <Icon name="download" :size="16" /> Update All
         </button>
@@ -241,6 +244,41 @@ async function runOperation(label, request) {
     return false
   } finally {
     busy.value = ''
+  }
+}
+
+async function cleanPackages(includeCache) {
+  if (!window.confirm(includeCache ? 'Clean unused packages and cache?' : 'Clean unused dependency/orphan packages?')) return
+  busy.value = 'Cleaning packages...'
+  error.value = ''
+  output.value = ''
+  try {
+    const response = await fetch('/api/packages/clean', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ include_cache: includeCache }),
+      credentials: 'same-origin',
+    })
+    if (!response.ok || !response.body) {
+      throw new Error('Cleanup request failed.')
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      output.value += decoder.decode(value, { stream: true })
+    }
+    output.value += decoder.decode()
+  } catch (e) {
+    error.value = e?.message || 'Cleanup failed.'
+  } finally {
+    busy.value = ''
+  }
+  try {
+    await Promise.all([loadUpdates(), loadInstalled()])
+  } catch {
+    // Keep streamed logs visible even when refresh fails.
   }
 }
 

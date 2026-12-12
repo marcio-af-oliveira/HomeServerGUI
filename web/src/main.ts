@@ -35,4 +35,5 @@ useBrandingStore()
 // Initialize theme from persisted storage
 const themeStore = useThemeStore()
 themeStore.initializeFromStorage()
+document.documentElement.classList.toggle('dark', themeStore.darkMode)
 document.documentElement.style.setProperty('--dark-mode', themeStore.darkMode ? 'true' : 'false')
