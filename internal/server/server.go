@@ -25,7 +25,6 @@ import (
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/files"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/metrics"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/packages"
-	"github.com/marcio-af-oliveira/HomeServerGUI/internal/services"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/users"
 )
 
@@ -52,7 +51,6 @@ type Server struct {
 	pkgManager       *packages.Manager
 	pins             *files.Pins
 	diskManager      *disks.Manager
-	svcManager       *services.Manager
 	userManager      *users.Manager
 	dockerManager    *docker.Manager
 	wsClients        map[http.ResponseWriter]bool
@@ -74,7 +72,6 @@ func New(cfg *config.Config) (*Server, error) {
 		pkgManager:      packages.NewManager(),
 		pins:            files.NewPins("/etc/homeserver-ui/pinned.json"),
 		diskManager:     disks.NewManager(),
-		svcManager:      services.NewManager(),
 		userManager:     users.NewManager(),
 		dockerManager:   docker.NewManager(cfg.Docker.Host, cfg.Docker.Enabled),
 		wsClients:       make(map[http.ResponseWriter]bool),
@@ -134,11 +131,6 @@ func (s *Server) Start(addr string) error {
 	// User routes
 	mux.HandleFunc("/api/users", s.handleUsers)
 	mux.HandleFunc("/api/users/groups", s.handleUserGroups)
-
-	// Service routes (listing is for everyone; changes and logs need a group)
-	mux.HandleFunc("/api/services", s.handleServicesList)
-	mux.HandleFunc("/api/services/{name}/action", s.allow(s.handleServiceAction, serviceGroups...))
-	mux.HandleFunc("/api/services/{name}/logs", s.allow(s.handleServiceLogs, serviceGroups...))
 
 	// Docker routes (members of the docker group already control Docker from a shell)
 	mux.HandleFunc("/api/docker/info", s.allow(s.handleDockerInfo, dockerGroups...))
@@ -494,7 +486,6 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"docker":        s.can(r, dockerGroups...),
 		"packages":      s.can(r, packageGroups...),
 		"reboot":        s.can(r, rebootGroups...),
-		"services":      s.can(r, serviceGroups...),
 	})
 }
 
