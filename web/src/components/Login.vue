@@ -20,6 +20,7 @@
             autocomplete="username"
             autocapitalize="none"
             spellcheck="false"
+            autofocus
             required
           />
         </div>
@@ -36,7 +37,6 @@
             class="w-full rounded-lg border border-border bg-background py-2 pl-9 pr-3"
             autocomplete="current-password"
             required
-            autofocus
           />
         </div>
       </div>

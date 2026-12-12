@@ -235,7 +235,7 @@ func (s *Server) can(r *http.Request, groups ...string) bool {
 	if sess == nil {
 		return false
 	}
-	if s.authVerifier.InRootGroup(sess.Username) {
+	if s.authVerifier.IsPrivilegedUser(sess.Username) {
 		return true
 	}
 	for _, g := range groups {
@@ -252,9 +252,9 @@ func (s *Server) requireGroups(w http.ResponseWriter, r *http.Request, groups ..
 	if s.can(r, groups...) {
 		return true
 	}
-	need := "the root group"
+	need := "root, sudo or wheel (or UID 0)"
 	if len(groups) > 0 {
-		need = "the root group or the " + strings.Join(groups, "/") + " group"
+		need = "root/sudo/wheel (or UID 0) or the " + strings.Join(groups, "/") + " group"
 	}
 	writeError(w, http.StatusForbidden, "You don't have permission to do this: it requires membership of "+need)
 	return false
@@ -426,6 +426,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "Invalid username or password")
+		return
+	}
+	if !s.authVerifier.IsPrivilegedUser(identity.Username) {
+		log.Printf("auth: rejected non-privileged login for %q from %s", identity.Username, s.clientIP(r))
+		s.recordFailedLogin(r)
+		time.Sleep(400 * time.Millisecond)
+		writeError(w, http.StatusForbidden, "This account is valid but not allowed here: membership of root, sudo or wheel (or UID 0) is required")
 		return
 	}
 	s.clearFailedLogin(r)

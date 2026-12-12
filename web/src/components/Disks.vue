@@ -3,34 +3,6 @@
     <p v-if="error" role="alert" class="card border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
     <p v-if="notice" role="status" class="card text-sm">{{ notice }}</p>
 
-    <section class="card space-y-3">
-      <h2 class="text-sm font-semibold text-muted-foreground">Create Partition</h2>
-      <div class="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-4">
-        <input v-model.trim="createForm.disk" class="field" placeholder="Disk path (/dev/sda)" spellcheck="false" />
-        <select v-model="createForm.tableType" class="field">
-          <option value="">Keep current table</option>
-          <option value="gpt">GPT (mklabel)</option>
-          <option value="msdos">MBR / msdos (mklabel)</option>
-        </select>
-        <input v-model.trim="createForm.start" class="field" placeholder="Start (e.g. 1MiB)" spellcheck="false" />
-        <input v-model.trim="createForm.end" class="field" placeholder="End (e.g. 100%)" spellcheck="false" />
-        <select v-model="createForm.partitionType" class="field">
-          <option value="primary">primary</option>
-          <option value="logical">logical</option>
-          <option value="extended">extended</option>
-        </select>
-        <select v-model="createForm.filesystemHint" class="field">
-          <option value="">No filesystem hint</option>
-          <option v-for="f in filesystems" :key="f" :value="f">{{ f }}</option>
-        </select>
-        <input v-model.trim="createForm.name" class="field" placeholder="Optional GPT partition name" spellcheck="false" />
-        <input v-model.trim="createForm.confirm" class="field" placeholder="Type disk path if changing table" spellcheck="false" />
-      </div>
-      <button type="button" class="btn btn-primary" :disabled="!!busy || !createForm.disk || !createForm.start || !createForm.end" @click="createPartition">
-        Create Partition
-      </button>
-    </section>
-
     <section aria-label="Devices">
       <div class="mb-3 flex items-center justify-between">
         <h2 class="text-sm font-semibold text-muted-foreground">Devices</h2>
@@ -180,6 +152,36 @@
             </tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section aria-label="Create partition">
+      <h2 class="mb-3 text-sm font-semibold text-muted-foreground">Create Partition</h2>
+      <div class="card space-y-3">
+        <div class="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-4">
+          <input v-model.trim="createForm.disk" class="field" placeholder="Disk path (/dev/sda)" spellcheck="false" />
+          <select v-model="createForm.tableType" class="field">
+            <option value="">Keep current table</option>
+            <option value="gpt">GPT (mklabel)</option>
+            <option value="msdos">MBR / msdos (mklabel)</option>
+          </select>
+          <input v-model.trim="createForm.start" class="field" placeholder="Start (e.g. 1MiB)" spellcheck="false" />
+          <input v-model.trim="createForm.end" class="field" placeholder="End (e.g. 100%)" spellcheck="false" />
+          <select v-model="createForm.partitionType" class="field">
+            <option value="primary">primary</option>
+            <option value="logical">logical</option>
+            <option value="extended">extended</option>
+          </select>
+          <select v-model="createForm.filesystemHint" class="field">
+            <option value="">No filesystem hint</option>
+            <option v-for="f in filesystems" :key="f" :value="f">{{ f }}</option>
+          </select>
+          <input v-model.trim="createForm.name" class="field" placeholder="Optional GPT partition name" spellcheck="false" />
+          <input v-model.trim="createForm.confirm" class="field" placeholder="Type disk path if changing table" spellcheck="false" />
+        </div>
+        <button type="button" class="btn btn-primary" :disabled="!!busy || !createForm.disk || !createForm.start || !createForm.end" @click="createPartition">
+          Create Partition
+        </button>
       </div>
     </section>
   </div>

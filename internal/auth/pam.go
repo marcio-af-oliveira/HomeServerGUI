@@ -98,11 +98,47 @@ func (v *Verifier) InGroup(username, group string) bool {
 	return v.memberOf(username, func(name, _ string) bool { return name == group })
 }
 
+// IsPrivilegedUser reports whether a user is allowed to perform administrative
+// actions in the UI: UID 0 or membership of root/sudo/wheel.
+func (v *Verifier) IsPrivilegedUser(username string) bool {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return false
+	}
+	if uid, err := strconv.Atoi(u.Uid); err == nil && uid == 0 {
+		return true
+	}
+	return v.memberOf(username, func(name, gid string) bool {
+		return gid == "0" || name == "root" || name == "sudo" || name == "wheel"
+	})
+}
+
 func (v *Verifier) memberOf(username string, match func(name, gid string) bool) bool {
 	u, err := user.Lookup(username)
 	if err != nil {
 		return false
 	}
+
+	// Primary group can satisfy the match even if supplemental group lookup fails.
+	if g, err := user.LookupGroupId(u.Gid); err == nil && match(g.Name, g.Gid) {
+		return true
+	}
+
+	groupIDs, err := u.GroupIds()
+	if err != nil {
+		groupIDs = nil
+	}
+	for _, gid := range groupIDs {
+		g, err := user.LookupGroupId(gid)
+		if err != nil {
+			continue
+		}
+		if match(g.Name, g.Gid) {
+			return true
+		}
+	}
+
+	// Fallback for environments where GroupIds cannot resolve all memberships.
 	data, err := os.ReadFile(v.groupPath)
 	if err != nil {
 		return false
@@ -115,12 +151,11 @@ func (v *Verifier) memberOf(username string, match func(name, gid string) bool) 
 		if u.Gid == parts[2] {
 			return true
 		}
-		if len(parts) < 4 {
-			continue
-		}
-		for _, member := range strings.Split(parts[3], ",") {
-			if strings.TrimSpace(member) == u.Username {
-				return true
+		if len(parts) >= 4 {
+			for _, member := range strings.Split(parts[3], ",") {
+				if strings.TrimSpace(member) == u.Username {
+					return true
+				}
 			}
 		}
 	}

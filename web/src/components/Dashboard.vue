@@ -106,32 +106,6 @@
         </div>
       </section>
 
-      <section class="card p-4 sm:col-span-2 xl:col-span-3" aria-label="Host network interfaces">
-        <div class="flex items-start gap-3">
-          <span class="chip"><Icon name="network" :size="22" /></span>
-          <div class="min-w-0 flex-1">
-            <p class="stat-label">Host Network</p>
-            <p class="truncate text-sm font-medium">
-              Primary LAN IPv4:
-              <span class="font-mono">{{ primaryIPv4 }}</span>
-              <span v-if="primaryIface" class="text-muted-foreground">via {{ primaryIface }}</span>
-            </p>
-            <p v-if="!hostIfaces.length" class="text-xs text-muted-foreground">Interface details are unavailable.</p>
-          </div>
-        </div>
-        <div v-if="hostIfaces.length" class="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2">
-          <article v-for="iface in hostIfaces" :key="iface.name" class="rounded-md border border-border p-3">
-            <div class="flex items-center justify-between">
-              <p class="font-medium">{{ iface.name }}</p>
-              <span class="text-xs" :class="iface.up ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'">
-                {{ iface.up ? 'Link up' : 'Link down' }}
-              </span>
-            </div>
-            <p class="mt-1 text-xs text-muted-foreground">IPv4: {{ iface.ipv4?.join(', ') || '-' }}</p>
-            <p class="text-xs text-muted-foreground">IPv6: {{ iface.ipv6?.join(', ') || '-' }}</p>
-          </article>
-        </div>
-      </section>
     </div>
 
     <!-- Disks -->
@@ -165,6 +139,33 @@
             ></div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="card p-4" aria-label="Host network interfaces">
+      <div class="flex items-start gap-3">
+        <span class="chip"><Icon name="network" :size="22" /></span>
+        <div class="min-w-0 flex-1">
+          <p class="stat-label">Host Network</p>
+          <p class="truncate text-sm font-medium">
+            Primary LAN IPv4:
+            <span class="font-mono">{{ primaryIPv4 }}</span>
+            <span v-if="primaryIface" class="text-muted-foreground">via {{ primaryIface }}</span>
+          </p>
+          <p v-if="!hostIfaces.length" class="text-xs text-muted-foreground">Interface details are unavailable.</p>
+        </div>
+      </div>
+      <div v-if="hostIfaces.length" class="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2">
+        <article v-for="iface in hostIfaces" :key="iface.name" class="rounded-md border border-border p-3">
+          <div class="flex items-center justify-between">
+            <p class="font-medium">{{ iface.name }}</p>
+            <span class="text-xs" :class="iface.up ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'">
+              {{ iface.up ? 'Link up' : 'Link down' }}
+            </span>
+          </div>
+          <p class="mt-1 text-xs text-muted-foreground">IPv4: {{ iface.ipv4?.join(', ') || '-' }}</p>
+          <p class="text-xs text-muted-foreground">IPv6: {{ iface.ipv6?.join(', ') || '-' }}</p>
+        </article>
       </div>
     </section>
   </div>
