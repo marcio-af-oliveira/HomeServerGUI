@@ -25,11 +25,11 @@
       </div>
 
       <div class="ml-auto flex flex-wrap gap-2">
-        <button type="button" class="btn" :disabled="!!busy || !canManage" @click="refreshIndex">
-          <Icon name="refresh-cw" :size="16" /> Refresh package lists
+        <button type="button" class="btn" :disabled="!!busy || !canManage" @click="searchForUpdates">
+          <Icon name="refresh-cw" :size="16" /> Search for Updates
         </button>
-        <button type="button" class="btn btn-primary" :disabled="!!busy || !canManage || !updates.length" @click="upgrade([])">
-          <Icon name="download" :size="16" /> Upgrade all
+        <button type="button" class="btn btn-primary" :disabled="!!busy || !canManage" @click="upgrade([])">
+          <Icon name="download" :size="16" /> Update All
         </button>
       </div>
     </div>
@@ -49,7 +49,7 @@
 
     <p v-if="manager" class="text-xs text-muted-foreground">Package manager: {{ manager }}</p>
     <p v-if="!canManage" class="text-xs text-muted-foreground">
-      Refreshing the lists and upgrading packages needs membership of the root group.
+      Searching for updates and installing them needs membership of the root, sudo or wheel group.
     </p>
     <p v-if="busy" role="status" class="card text-sm">{{ busy }} This can take several minutes; keep this page open.</p>
     <p v-if="error" role="alert" class="card border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
@@ -114,11 +114,13 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import Icon from './Icon.vue'
 import { useAuthStore } from '../store/auth'
+import { useSystemStore } from '../store/system'
 
 const MAX_ROWS = 300
 
 const auth = useAuthStore()
-const canManage = computed(() => !!auth.user?.privileged)
+const system = useSystemStore()
+const canManage = computed(() => !!auth.user?.packages)
 
 // Result of the server's background check (see Settings > Check for package updates).
 const status = ref({ checked_at: null, checking: false, error: '', interval_minutes: 0 })
@@ -242,26 +244,34 @@ async function runOperation(label, request) {
   }
 }
 
-async function refreshIndex() {
-  if (await runOperation('Refreshing package lists...', () => axios.post('/api/packages/update'))) {
+// Fetches the repository lists and shows what can be upgraded.
+async function searchForUpdates() {
+  if (await runOperation('Searching for updates...', () => axios.post('/api/packages/update'))) {
     try {
       await loadUpdates()
+      mode.value = 'updates'
     } catch (e) {
       error.value = errMsg(e, 'Could not check for updates.')
     }
   }
 }
 
+// Upgrades the named packages, or with none named: refreshes the lists first
+// and then upgrades everything that has an update.
 async function upgrade(names) {
-  const what = names.length ? `upgrade ${names.join(', ')}` : `upgrade all ${updates.value.length} packages`
+  const what = names.length ? `upgrade ${names.join(', ')}` : 'search for updates and install all of them'
   if (!window.confirm(`Really ${what}?`)) return
-  await runOperation('Upgrading...', () => axios.post('/api/packages/upgrade', { packages: names }))
+  await runOperation(names.length ? 'Upgrading...' : 'Updating all packages...', () =>
+    axios.post('/api/packages/upgrade', { packages: names, refresh: names.length === 0 })
+  )
   // Refresh either way: a partial upgrade still changes what is installed.
   try {
     await Promise.all([loadUpdates(), loadInstalled()])
   } catch {
     // The operation output is already shown; a failed refresh is not critical.
   }
+  // A new kernel, for instance, may now ask for a reboot.
+  system.checkReboot()
 }
 
 onMounted(loadAll)

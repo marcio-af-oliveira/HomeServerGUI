@@ -4,8 +4,15 @@ import { computed, ref } from 'vue'
 
 interface Me {
   username: string
-  // Member of the root group: may change system-wide settings.
+  home: string
+  // Member of the root group: may change system-wide settings, users and disks.
   privileged: boolean
+  // May use Docker (docker or root group).
+  docker: boolean
+  // May refresh and upgrade packages (root, sudo or wheel group).
+  packages: boolean
+  // May reboot the machine (root, sudo or wheel group).
+  reboot: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -18,7 +25,14 @@ export const useAuthStore = defineStore('auth', () => {
   async function fetchMe() {
     try {
       const { data } = await axios.get('/api/auth/me')
-      user.value = { username: data.username, privileged: !!data.privileged }
+      user.value = {
+        username: data.username,
+        home: data.home || '',
+        privileged: !!data.privileged,
+        docker: !!data.docker,
+        packages: !!data.packages,
+        reboot: !!data.reboot,
+      }
     } catch {
       user.value = null
     } finally {

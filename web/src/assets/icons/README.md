@@ -33,7 +33,7 @@ theme and look consistent. Mind the licence of any non-Lucide icon.
 ## Included icons
 
 arrow-down, arrow-up, clock, container, cpu, download, file, file-plus,
-file-text, folder, folder-plus, hard-drive, layout-dashboard, lock, log-out,
+file-text, folder, folder-plus, hard-drive, house, layout-dashboard, lock, log-out,
 memory-stick, menu, monitor, moon, network, package, panel-left-close,
-panel-left-open, pencil, play, plug, refresh-cw, rotate-cw, save, server,
-settings, square, sun, terminal, text-cursor-input, trash-2, unplug, user, users, x
+panel-left-open, pencil, pin, play, plug, power, refresh-cw, rotate-cw, save, server,
+settings, square, sun, terminal, text-cursor-input, trash-2, triangle-alert, unplug, user, users, x

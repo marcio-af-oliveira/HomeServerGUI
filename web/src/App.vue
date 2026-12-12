@@ -99,6 +99,17 @@
           <router-link to="/settings" class="icon-btn" title="Settings" aria-label="Settings">
             <Icon name="settings" :size="18" />
           </router-link>
+          <button
+            v-if="auth.user?.reboot"
+            type="button"
+            class="icon-btn"
+            :class="{ 'text-amber-600 dark:text-amber-400': system.rebootRequired }"
+            title="Reboot system"
+            aria-label="Reboot system"
+            @click="rebootSystem"
+          >
+            <Icon name="power" :size="18" />
+          </button>
 
           <div class="ml-2 flex items-center gap-2 border-l border-border pl-3">
             <span class="hidden items-center gap-1.5 text-sm sm:flex">
@@ -118,9 +129,42 @@
         </div>
       </header>
 
+      <div
+        v-if="system.rebootRequired"
+        role="alert"
+        class="flex flex-wrap items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-300 sm:px-6 lg:px-8"
+      >
+        <Icon name="triangle-alert" :size="18" class="shrink-0" />
+        <p class="min-w-0 flex-1">
+          Recent package updates (such as a new kernel version) require a reboot to be fully applied.
+          <span v-if="system.rebootPackages.length" class="opacity-80">
+            Requested by: {{ system.rebootPackages.join(', ') }}.
+          </span>
+        </p>
+        <button v-if="auth.user?.reboot" type="button" class="btn" @click="rebootSystem">
+          <Icon name="power" :size="16" /> Reboot now
+        </button>
+      </div>
+
       <main id="main" tabindex="-1" class="flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8">
         <router-view />
       </main>
+    </div>
+
+    <div
+      v-if="system.rebooting"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Rebooting"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-background/90 p-4"
+    >
+      <div class="card max-w-sm space-y-2 text-center">
+        <Icon name="power" :size="28" class="mx-auto text-primary" />
+        <p class="font-medium">Rebooting...</p>
+        <p class="text-sm text-muted-foreground">
+          This page reloads by itself when the server is back. You will need to sign in again.
+        </p>
+      </div>
     </div>
   </div>
 </template>
@@ -133,6 +177,7 @@ import SidebarNav from './components/SidebarNav.vue'
 import { navItems } from './nav'
 import { useAuthStore } from './store/auth'
 import { useBrandingStore } from './store/branding'
+import { useSystemStore } from './store/system'
 import { useThemeStore } from './store/theme'
 import { useUiStore } from './store/ui'
 
@@ -140,6 +185,7 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const branding = useBrandingStore()
+const system = useSystemStore()
 const themeStore = useThemeStore()
 const ui = useUiStore()
 
@@ -154,6 +200,25 @@ const signOut = async () => {
   await auth.logout()
   router.replace({ name: 'login' })
 }
+
+const rebootSystem = async () => {
+  if (!window.confirm('Reboot the server now? Everything running on it, and every signed-in session, is interrupted.')) return
+  const error = await system.reboot()
+  if (error) window.alert(error)
+}
+
+// Keep the reboot notice current while someone is signed in.
+let rebootTimer = null
+watch(
+  () => auth.isAuthenticated,
+  (signedIn) => {
+    clearInterval(rebootTimer)
+    if (!signedIn) return
+    system.checkReboot()
+    rebootTimer = setInterval(() => system.checkReboot(), 5 * 60 * 1000)
+  },
+  { immediate: true }
+)
 
 const menuButton = ref(null)
 const closeButton = ref(null)
@@ -207,6 +272,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  clearInterval(rebootTimer)
   window.removeEventListener('keydown', onKeydown)
   desktopQuery.removeEventListener('change', onBreakpoint)
 })

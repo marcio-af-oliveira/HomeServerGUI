@@ -56,10 +56,60 @@
       <button type="button" class="icon-btn" title="New folder" aria-label="New folder" @click="newFolder">
         <Icon name="folder-plus" :size="18" />
       </button>
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'text-primary': isPinned(currentPath) }"
+        :title="isPinned(currentPath) ? 'Unpin this folder' : 'Pin this folder'"
+        :aria-label="isPinned(currentPath) ? 'Unpin this folder' : 'Pin this folder'"
+        :aria-pressed="isPinned(currentPath)"
+        :disabled="!currentPath"
+        @click="togglePin(currentPath)"
+      >
+        <Icon name="pin" :size="18" />
+      </button>
       <button type="button" class="icon-btn" title="Reload" aria-label="Reload directory" @click="load(currentPath)">
         <Icon name="refresh-cw" :size="18" />
       </button>
     </form>
+
+    <nav class="flex flex-wrap items-center gap-2" aria-label="Quick access">
+      <button type="button" class="btn" :class="{ 'btn-primary': currentPath === '/' }" @click="load('/')">
+        <Icon name="hard-drive" :size="14" /> Root
+      </button>
+      <button
+        v-if="home && home !== '/'"
+        type="button"
+        class="btn"
+        :class="{ 'btn-primary': currentPath === home }"
+        :title="home"
+        @click="load(home)"
+      >
+        <Icon name="house" :size="14" /> Home
+      </button>
+      <span
+        v-for="p in pinned"
+        :key="p"
+        class="inline-flex items-center rounded-md border border-border bg-card text-sm font-medium"
+        :class="{ 'border-primary text-primary': currentPath === p }"
+      >
+        <button type="button" class="inline-flex items-center gap-2 rounded-l-md py-1.5 pl-3 pr-2 hover:bg-muted" :title="p" @click="load(p)">
+          <Icon name="pin" :size="14" /> {{ pinLabel(p) }}
+        </button>
+        <button
+          type="button"
+          class="rounded-r-md px-2 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          :title="`Unpin ${p}`"
+          :aria-label="`Unpin ${p}`"
+          @click="unpin(p)"
+        >
+          <Icon name="x" :size="14" />
+        </button>
+      </span>
+      <p v-if="!pinned.length" class="text-xs text-muted-foreground">
+        Pin folders with the pin button to reach them quickly from here.
+      </p>
+    </nav>
 
     <p v-if="error" role="alert" class="card border-red-500/50 p-3 text-sm text-red-600 dark:text-red-400">
       {{ error }}
@@ -165,6 +215,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import axios from 'axios'
 import Icon from './Icon.vue'
+import { useAuthStore } from '../store/auth'
 import { formatBytes } from '../utils/format'
 
 const currentPath = ref('')
@@ -334,8 +385,39 @@ async function deleteItem(item) {
   await load(currentPath.value)
 }
 
-// Start in the user's home directory; fall back to "/" if it is not readable.
+// Start at the root of the server; the server falls back to the user's home
+// directory when the root cannot be listed.
 onMounted(async () => {
-  if (!(await load(''))) await load('/')
+  loadPinned()
+  if (!(await load(''))) await load(home.value || '/')
 })
+
+// Pinned folders: per user, stored on the server.
+const auth = useAuthStore()
+const home = computed(() => auth.user?.home || '')
+const pinned = ref([])
+
+const isPinned = (path) => !!path && pinned.value.includes(path)
+const pinLabel = (path) => (path === '/' ? '/' : path.split('/').filter(Boolean).pop())
+
+async function loadPinned() {
+  try {
+    const { data } = await axios.get('/api/files/pinned')
+    pinned.value = data.pinned ?? []
+  } catch {
+    pinned.value = []
+  }
+}
+
+async function changePin(verb, path) {
+  try {
+    const { data } = await axios.post(`/api/files/pinned/${verb}`, { path })
+    pinned.value = data.pinned ?? []
+  } catch (e) {
+    error.value = errMsg(e, 'Could not update the pinned folders.')
+  }
+}
+
+const unpin = (path) => changePin('remove', path)
+const togglePin = (path) => changePin(isPinned(path) ? 'remove' : 'add', path)
 </script>

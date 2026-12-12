@@ -5,7 +5,8 @@ export interface NavItem {
   to?: string
 }
 
-// One entry per backend feature; every entry has a page.
+// One entry per backend feature; every entry has a page. Settings is not listed
+// here: it lives in the top bar.
 export const navItems: NavItem[] = [
   { label: 'Dashboard', icon: 'layout-dashboard', to: '/' },
   { label: 'Files', icon: 'folder', to: '/files' },
@@ -13,5 +14,4 @@ export const navItems: NavItem[] = [
   { label: 'Packages', icon: 'package', to: '/packages' },
   { label: 'Disks', icon: 'hard-drive', to: '/disks' },
   { label: 'Docker', icon: 'container', to: '/docker' },
-  { label: 'Settings', icon: 'settings', to: '/settings' },
 ]
