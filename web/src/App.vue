@@ -106,7 +106,7 @@
             :class="{ 'text-amber-600 dark:text-amber-400': system.rebootRequired }"
             title="Reboot system"
             aria-label="Reboot system"
-            @click="rebootSystem"
+            @click="openRebootDialog"
           >
             <Icon name="rotate-cw" :size="18" />
           </button>
@@ -151,7 +151,7 @@
             Requested by: {{ system.rebootPackages.join(', ') }}.
           </span>
         </p>
-        <button v-if="auth.user?.reboot" type="button" class="btn" @click="rebootSystem">
+        <button v-if="auth.user?.reboot" type="button" class="btn" @click="openRebootDialog">
           <Icon name="rotate-cw" :size="16" /> Reboot now
         </button>
       </div>
@@ -239,6 +239,53 @@
         </div>
       </div>
     </div>
+
+    <div
+      v-if="rebootDialogOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="reboot-title"
+    >
+      <div class="card w-full max-w-lg space-y-4">
+        <div class="flex items-start gap-3">
+          <span class="chip bg-primary/10 text-primary"><Icon name="rotate-cw" :size="20" /></span>
+          <div class="min-w-0 flex-1">
+            <h2 id="reboot-title" class="text-lg font-semibold">Reboot server?</h2>
+            <p class="text-sm text-muted-foreground">
+              This restarts the machine. Services, containers, and signed-in sessions will be interrupted.
+            </p>
+            <p class="mt-1 text-sm text-muted-foreground">
+              The page will automatically reload when the server is back.
+            </p>
+          </div>
+        </div>
+
+        <p v-if="rebootConfirmStep === 2" class="rounded-md border border-primary/30 bg-primary/5 p-3 text-sm text-primary">
+          Final confirmation: proceed only if you are ready to restart now.
+        </p>
+
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn" @click="closeRebootDialog">Cancel</button>
+          <button
+            v-if="rebootConfirmStep === 1"
+            type="button"
+            class="btn"
+            @click="rebootConfirmStep = 2"
+          >
+            Continue
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn btn-primary"
+            @click="confirmReboot"
+          >
+            <Icon name="rotate-cw" :size="16" /> Reboot now
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -276,10 +323,26 @@ const signOut = async () => {
   router.replace({ name: 'login' })
 }
 
-const rebootSystem = async () => {
-  if (!window.confirm('Reboot the server now? Everything running on it, and every signed-in session, is interrupted.')) return
+const rebootDialogOpen = ref(false)
+const rebootConfirmStep = ref(1)
+
+const openRebootDialog = () => {
+  rebootConfirmStep.value = 1
+  rebootDialogOpen.value = true
+}
+
+const closeRebootDialog = () => {
+  rebootDialogOpen.value = false
+  rebootConfirmStep.value = 1
+}
+
+const confirmReboot = async () => {
   const error = await system.reboot()
-  if (error) window.alert(error)
+  if (error) {
+    window.alert(error)
+    return
+  }
+  closeRebootDialog()
 }
 
 const shutdownDialogOpen = ref(false)
