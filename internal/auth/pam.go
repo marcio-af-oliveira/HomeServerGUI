@@ -40,8 +40,9 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 // ErrAccountDisabled is returned when the account is locked or expired.
 var ErrAccountDisabled = errors.New("account is disabled")
 
-// ErrRootOnly is returned for every account other than root (UID 0).
-var ErrRootOnly = errors.New("only the root user can sign in")
+// ErrNotInRootGroup is returned for every account that is not a member of the
+// root group (GID 0).
+var ErrNotInRootGroup = errors.New("only members of the root group can sign in")
 
 // shadowEntry represents a line from /etc/shadow.
 type shadowEntry struct {
@@ -56,15 +57,17 @@ type shadowEntry struct {
 	Reserved string
 }
 
-// Verifier authenticates the root account against /etc/shadow.
+// Verifier authenticates members of the root group against /etc/shadow.
 type Verifier struct {
 	shadowPath string
+	groupPath  string
 }
 
 // NewVerifier creates a new shadow-based authenticator.
 func NewVerifier() *Verifier {
 	return &Verifier{
 		shadowPath: "/etc/shadow",
+		groupPath:  "/etc/group",
 	}
 }
 
@@ -75,10 +78,40 @@ type Identity struct {
 	Home     string
 }
 
+// InRootGroup reports whether the account exists and belongs to the root group
+// (GID 0), either as its primary group or as a listed member in /etc/group.
+// It reads the files on every call, so changes take effect immediately.
+func (v *Verifier) InRootGroup(username string) bool {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return false
+	}
+	if u.Gid == "0" {
+		return true
+	}
+
+	data, err := os.ReadFile(v.groupPath)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) < 4 || parts[2] != "0" {
+			continue
+		}
+		for _, member := range strings.Split(parts[3], ",") {
+			if strings.TrimSpace(member) == u.Username {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Authenticate verifies a username/password combination against the host's
-// Linux account database. Only the root account (UID 0) may sign in. That is
-// checked before the password is examined, so no other account's password can
-// be tried, and unknown and non-root names get the same answer.
+// Linux account database. Only members of the root group (GID 0) may sign in.
+// That is checked before the password is examined, so the password of any
+// other account can never be tried.
 func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 	if !validUsername.MatchString(username) || password == "" ||
 		len(password) > maxPasswordLen || strings.ContainsRune(password, 0) {
@@ -86,8 +119,8 @@ func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 	}
 
 	u, err := user.Lookup(username)
-	if err != nil || u.Uid != "0" {
-		return nil, ErrRootOnly
+	if err != nil || !v.InRootGroup(u.Username) {
+		return nil, ErrNotInRootGroup
 	}
 
 	entry, err := v.getShadowEntry(u.Username)
@@ -106,7 +139,8 @@ func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 		return nil, ErrInvalidCredentials
 	}
 
-	return &Identity{Username: u.Username, UID: 0, Home: u.HomeDir}, nil
+	uid, _ := strconv.Atoi(u.Uid)
+	return &Identity{Username: u.Username, UID: uid, Home: u.HomeDir}, nil
 }
 
 // accountExpired reports whether the shadow account-expiry date has passed.

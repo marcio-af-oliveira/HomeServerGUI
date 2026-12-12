@@ -5,7 +5,7 @@
         <span class="chip"><Icon name="server" :size="22" /></span>
         <div>
           <h1 class="text-lg font-semibold tracking-tight">HomeServerUI</h1>
-          <p class="text-xs text-muted-foreground">Sign in with the root account</p>
+          <p class="text-xs text-muted-foreground">Sign in with an account in the root group</p>
         </div>
       </div>
 
@@ -64,7 +64,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const username = ref('root')
+const username = ref('')
 const password = ref('')
 const error = ref('')
 const busy = ref(false)

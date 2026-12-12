@@ -70,8 +70,8 @@ The frontend is embedded into the Go binary during build. Node.js is required on
 ## Security
 
 - Authentication against the host's `root` account (`/etc/shadow`, verified through the PAM `unix_chkpwd` helper, so yescrypt hashes work; falls back to `openssl` for older hash types)
-- **Only root (UID 0) can sign in.** Every other account is refused before its password is checked. Root must have a usable password: on Raspberry Pi OS the root account is locked by default, so set one first with `sudo passwd root`
-- Every API route except login requires a root session, and this is re-checked on every request; routes added in the future are protected by default
+- **Only members of the `root` group (GID 0) can sign in** (the `root` user, or any account whose primary group is `root` or that is listed in the `root` line of `/etc/group`). Every other account is refused before its password is checked. The account needs a usable password: on Raspberry Pi OS the `root` user is locked by default, so either set one with `sudo passwd root`, or add your own user with `sudo usermod -aG root <user>`
+- Every API route except login requires a session of a root-group member, re-checked on every request (removing someone from the group locks them out immediately); routes added in the future are protected by default
 - HTTP-only, SameSite=Strict session cookies (marked Secure when served over HTTPS)
 - Failed logins are rate limited per client address
 - The server runs as root so it can verify passwords and manage the system; keep it on a trusted network or behind an HTTPS reverse proxy, since the built-in server speaks plain HTTP

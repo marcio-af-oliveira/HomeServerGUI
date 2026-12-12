@@ -161,8 +161,8 @@ func (s *Server) Start(addr string) error {
 }
 
 // sessionFor returns the live session for a request, or the HTTP status and
-// message to reject it with. The root rule is checked on every request, so a
-// session can never outlive the rule that only root may use this application.
+// message to reject it with. Root-group membership is checked on every
+// request, so a session can never outlive the account's membership.
 func (s *Server) sessionFor(r *http.Request) (*auth.Session, int, string) {
 	token := s.getSessionToken(r)
 	if token == "" {
@@ -172,14 +172,15 @@ func (s *Server) sessionFor(r *http.Request) (*auth.Session, int, string) {
 	if sess == nil {
 		return nil, http.StatusUnauthorized, "Session expired"
 	}
-	if sess.UID != 0 {
+	if !s.authVerifier.InRootGroup(sess.Username) {
 		s.sessionMgr.Remove(token)
-		return nil, http.StatusForbidden, "Only the root user can use this application"
+		return nil, http.StatusForbidden, "Only members of the root group can use this application"
 	}
 	return sess, 0, ""
 }
 
-// authMiddleware requires a valid root session for every API route and the
+// authMiddleware requires a valid session of a root-group member for every API
+// route and the
 // websocket, except the login endpoints. New routes are protected by default.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -319,12 +320,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		log.Printf("auth: failed login for %q from %s: %v", req.Username, s.clientIP(r), err)
 		s.recordFailedLogin(r)
 		time.Sleep(400 * time.Millisecond)
-		if errors.Is(err, auth.ErrRootOnly) {
-			writeError(w, http.StatusForbidden, "Only the root user can sign in")
+		if errors.Is(err, auth.ErrNotInRootGroup) {
+			writeError(w, http.StatusForbidden, "Only members of the root group can sign in")
 			return
 		}
 		if errors.Is(err, auth.ErrAccountDisabled) {
-			writeError(w, http.StatusUnauthorized, "The root account has no usable password (it is locked or expired)")
+			writeError(w, http.StatusUnauthorized, "This account has no usable password (it is locked or expired)")
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "Invalid username or password")
