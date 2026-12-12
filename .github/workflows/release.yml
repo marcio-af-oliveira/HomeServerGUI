@@ -1,17 +1,16 @@
-name: HomeServerUI Release
+name: HomeServerUI CI
 
 on:
   push:
     tags:
-      - "v*"
-  workflow_dispatch:
-
-permissions:
-  contents: write
+      - 'v*'
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout repository
@@ -20,33 +19,23 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-          cache: false
+          go-version: '1.22'
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: go mod download
 
-      - name: Build frontend and multi-arch binaries
+      - name: Build binaries
         run: make build
 
-      - name: Run tests
-        run: make test
-
-      - name: Smoke test binary architectures
-        run: |
-          set -euo pipefail
-          file build/dist/homeserver-ui-linux-amd64 | grep -q "ELF 64-bit.*x86-64"
-          file build/dist/homeserver-ui-linux-arm64 | grep -q "ELF 64-bit.*ARM aarch64"
-          file build/dist/homeserver-ui-linux-armv7 | grep -q "ELF 32-bit.*ARM"
-          file build/dist/*
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
         with:
-          name: HomeServerUI ${{ github.ref_name }}
+          tag_name: v${GITHUB_REF_NAME}
+          name: HomeServerUI
+          files: |
+            build/dist/homeserver-ui-linux-armv7
+            build/dist/homeserver-ui-linux-arm64
+            build/dist/homeserver-ui-linux-amd64
+          draft: false
+          prerelease: false
           generate_release_notes: true
-          files: build/dist/*

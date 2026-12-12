@@ -1,3 +1,3 @@
-module github.com/marcio-af-oliveira/HomeServerGUI
+module homeserver-ui
 
 go 1.24
