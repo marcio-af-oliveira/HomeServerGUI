@@ -108,7 +108,7 @@
             aria-label="Reboot system"
             @click="rebootSystem"
           >
-            <Icon name="power" :size="18" />
+            <Icon name="rotate-cw" :size="18" />
           </button>
           <button
             v-if="auth.user?.shutdown"
@@ -152,7 +152,7 @@
           </span>
         </p>
         <button v-if="auth.user?.reboot" type="button" class="btn" @click="rebootSystem">
-          <Icon name="power" :size="16" /> Reboot now
+          <Icon name="rotate-cw" :size="16" /> Reboot now
         </button>
       </div>
 
@@ -169,7 +169,7 @@
       class="fixed inset-0 z-50 flex items-center justify-center bg-background/90 p-4"
     >
       <div class="card max-w-sm space-y-2 text-center">
-        <Icon name="power" :size="28" class="mx-auto text-primary" />
+        <Icon name="rotate-cw" :size="28" class="mx-auto text-primary" />
         <p class="font-medium">Rebooting...</p>
         <p class="text-sm text-muted-foreground">
           This page reloads by itself when the server is back. You will need to sign in again.
