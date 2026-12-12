@@ -53,3 +53,36 @@ func (s *Server) handleReboot(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 }
+
+// handleShutdown powers the machine off. The response is sent first; the
+// shutdown is started a moment later so the browser still receives it.
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	bin, args := "", []string{}
+	if p, err := exec.LookPath("systemctl"); err == nil {
+		bin, args = p, []string{"poweroff"}
+	} else if p, err := exec.LookPath("shutdown"); err == nil {
+		bin, args = p, []string{"-h", "now"}
+	} else {
+		writeError(w, http.StatusInternalServerError, "Neither systemctl nor shutdown is available on this system")
+		return
+	}
+
+	user := sessionFrom(r).Username
+	log.Printf("system: shutdown requested by %s from %s", user, s.clientIP(r))
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success": true,
+		"status":  "shutting_down",
+	})
+
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		if out, err := exec.Command(bin, args...).CombinedOutput(); err != nil {
+			log.Printf("system: shutdown failed: %v: %s", err, out)
+		}
+	}()
+}

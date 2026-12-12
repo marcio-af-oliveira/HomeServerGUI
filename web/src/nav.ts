@@ -1,6 +1,7 @@
 export interface NavItem {
   label: string
   icon: string
+  badgeCount?: number
   /** Route path. Items without one are shown disabled as "coming soon". */
   to?: string
 }

@@ -13,6 +13,8 @@ interface Me {
   packages: boolean
   // May reboot the machine (root, sudo or wheel group).
   reboot: boolean
+  // May power off the machine (root, sudo or wheel group).
+  shutdown: boolean
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -32,6 +34,7 @@ export const useAuthStore = defineStore('auth', () => {
         docker: !!data.docker,
         packages: !!data.packages,
         reboot: !!data.reboot,
+        shutdown: !!data.shutdown,
       }
     } catch {
       user.value = null

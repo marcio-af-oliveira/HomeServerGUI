@@ -18,7 +18,7 @@
         <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">{{ branding.title }}</span>
       </div>
 
-      <SidebarNav :items="navItems" :collapsed="ui.collapsed" />
+      <SidebarNav :items="displayedNavItems" :collapsed="ui.collapsed" />
 
       <div class="border-t border-border p-2">
         <button
@@ -60,7 +60,7 @@
             <Icon name="x" :size="20" />
           </button>
         </div>
-        <SidebarNav :items="navItems" @navigate="closeDrawer" />
+        <SidebarNav :items="displayedNavItems" @navigate="closeDrawer" />
       </aside>
     </div>
 
@@ -109,6 +109,16 @@
             @click="rebootSystem"
           >
             <Icon name="power" :size="18" />
+          </button>
+          <button
+            v-if="auth.user?.shutdown"
+            type="button"
+            class="icon-btn text-danger hover:bg-danger/10"
+            title="Shut down system"
+            aria-label="Shut down system"
+            @click="openShutdownDialog"
+          >
+            <Icon name="power-off" :size="18" />
           </button>
 
           <div class="ml-2 flex items-center gap-2 border-l border-border pl-3">
@@ -166,6 +176,69 @@
         </p>
       </div>
     </div>
+
+    <div
+      v-if="system.shuttingDown"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label="Shutting down"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-background/90 p-4"
+    >
+      <div class="card max-w-sm space-y-2 text-center">
+        <Icon name="power-off" :size="28" class="mx-auto text-danger" />
+        <p class="font-medium">Shutting down...</p>
+        <p class="text-sm text-muted-foreground">
+          The server is powering off completely. It must be powered on again physically or via Wake-on-LAN.
+        </p>
+      </div>
+    </div>
+
+    <div
+      v-if="shutdownDialogOpen"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="shutdown-title"
+    >
+      <div class="card w-full max-w-lg space-y-4">
+        <div class="flex items-start gap-3">
+          <span class="chip bg-danger/10 text-danger"><Icon name="power-off" :size="20" /></span>
+          <div class="min-w-0 flex-1">
+            <h2 id="shutdown-title" class="text-lg font-semibold">Shut down server?</h2>
+            <p class="text-sm text-muted-foreground">
+              This powers the machine off completely. Services, containers, and signed-in sessions will be interrupted.
+            </p>
+            <p class="mt-1 text-sm text-muted-foreground">
+              You will need physical access or Wake-on-LAN to power it on again.
+            </p>
+          </div>
+        </div>
+
+        <p v-if="shutdownConfirmStep === 2" class="rounded-md border border-danger/30 bg-danger/5 p-3 text-sm text-danger">
+          Final confirmation: proceed only if you are ready for a full power-off now.
+        </p>
+
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn" @click="closeShutdownDialog">Cancel</button>
+          <button
+            v-if="shutdownConfirmStep === 1"
+            type="button"
+            class="btn"
+            @click="shutdownConfirmStep = 2"
+          >
+            Continue
+          </button>
+          <button
+            v-else
+            type="button"
+            class="btn btn-danger"
+            @click="confirmShutdown"
+          >
+            <Icon name="power-off" :size="16" /> Shut down now
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -180,6 +253,7 @@ import { useBrandingStore } from './store/branding'
 import { useSystemStore } from './store/system'
 import { useThemeStore } from './store/theme'
 import { useUiStore } from './store/ui'
+import { usePackagesStore } from './store/packages'
 
 const route = useRoute()
 const router = useRouter()
@@ -188,6 +262,7 @@ const branding = useBrandingStore()
 const system = useSystemStore()
 const themeStore = useThemeStore()
 const ui = useUiStore()
+const packagesStore = usePackagesStore()
 
 // Render nothing until the first navigation (and its auth check) has finished.
 const ready = ref(false)
@@ -207,15 +282,49 @@ const rebootSystem = async () => {
   if (error) window.alert(error)
 }
 
+const shutdownDialogOpen = ref(false)
+const shutdownConfirmStep = ref(1)
+
+const openShutdownDialog = () => {
+  shutdownConfirmStep.value = 1
+  shutdownDialogOpen.value = true
+}
+
+const closeShutdownDialog = () => {
+  shutdownDialogOpen.value = false
+  shutdownConfirmStep.value = 1
+}
+
+const confirmShutdown = async () => {
+  const error = await system.shutdown()
+  if (error) {
+    window.alert(error)
+    return
+  }
+  closeShutdownDialog()
+}
+
+const displayedNavItems = computed(() =>
+  navItems.map((item) =>
+    item.label === 'Packages'
+      ? { ...item, badgeCount: packagesStore.updatesAvailableCount > 0 ? packagesStore.updatesAvailableCount : 0 }
+      : item
+  )
+)
+
 // Keep the reboot notice current while someone is signed in.
 let rebootTimer = null
+let pkgStatusTimer = null
 watch(
   () => auth.isAuthenticated,
   (signedIn) => {
     clearInterval(rebootTimer)
+    clearInterval(pkgStatusTimer)
     if (!signedIn) return
     system.checkReboot()
+    packagesStore.fetchStatus().catch(() => {})
     rebootTimer = setInterval(() => system.checkReboot(), 5 * 60 * 1000)
+    pkgStatusTimer = setInterval(() => packagesStore.fetchStatus().catch(() => {}), 30 * 1000)
   },
   { immediate: true }
 )
@@ -273,6 +382,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearInterval(rebootTimer)
+  clearInterval(pkgStatusTimer)
   window.removeEventListener('keydown', onKeydown)
   desktopQuery.removeEventListener('change', onBreakpoint)
 })

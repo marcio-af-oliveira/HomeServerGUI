@@ -192,17 +192,16 @@ func (m *Manager) Update() UpdateResult {
 		}
 	}
 
-	cmdParts := m.detected.UpdateCmd
-	var filtered []string
-	for _, p := range cmdParts {
-		if p == "&&" {
-			continue
-		}
-		filtered = append(filtered, p)
+	command, err := m.BuildUpdateCommand()
+	if err != nil {
+		return UpdateResult{Success: false, Error: err.Error()}
 	}
 
-	output, err := run(longTimeout, filtered[0], filtered[1:]...)
+	output, err := run(longTimeout, command[0], command[1:]...)
 	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && m.NonFatalUpdateExitCode(command, ee.ExitCode()) {
+			return UpdateResult{Success: true, Output: string(output)}
+		}
 		return UpdateResult{
 			Success: false,
 			Output:  string(output),
@@ -447,62 +446,12 @@ func (m *Manager) Upgrade(specificPackages []string) UpdateResult {
 		}
 	}
 
-	// Validate all package names
-	for _, p := range specificPackages {
-		if !validatePackageName(p) {
-			return UpdateResult{
-				Success: false,
-				Error:   fmt.Sprintf("invalid package name: %s", p),
-			}
-		}
+	command, err := m.BuildUpgradeCommand(specificPackages)
+	if err != nil {
+		return UpdateResult{Success: false, Error: err.Error()}
 	}
 
-	var cmd []string
-	switch m.detected.Name {
-	case "apt":
-		if len(specificPackages) > 0 {
-			cmd = append([]string{"apt-get", "-y", "-o", "Dpkg::Options::=--force-confold", "install", "--only-upgrade"}, specificPackages...)
-		} else {
-			cmd = m.detected.UpgradeCmd
-		}
-	case "dnf", "yum":
-		if len(specificPackages) > 0 {
-			cmd = append([]string{"dnf", "-y", "upgrade"}, specificPackages...)
-		} else {
-			cmd = m.detected.UpgradeCmd
-		}
-	case "pacman":
-		if len(specificPackages) > 0 {
-			cmd = append([]string{"pacman", "-Syu", "--noconfirm"}, specificPackages...)
-		} else {
-			cmd = m.detected.UpgradeCmd
-		}
-	case "zypper":
-		if len(specificPackages) > 0 {
-			cmd = append([]string{"zypper", "-y", "update"}, specificPackages...)
-		} else {
-			cmd = m.detected.UpgradeCmd
-		}
-	case "apk":
-		if len(specificPackages) > 0 {
-			cmd = append([]string{"apk", "upgrade"}, specificPackages...)
-		} else {
-			cmd = m.detected.UpgradeCmd
-		}
-	default:
-		cmd = m.detected.UpgradeCmd
-	}
-
-	// Filter out shell operators
-	var filtered []string
-	for _, p := range cmd {
-		if p == "&&" {
-			continue
-		}
-		filtered = append(filtered, p)
-	}
-
-	output, err := run(longTimeout, filtered[0], filtered[1:]...)
+	output, err := run(longTimeout, command[0], command[1:]...)
 	pkgCount := len(specificPackages)
 	if pkgCount == 0 {
 		pkgCount = 1

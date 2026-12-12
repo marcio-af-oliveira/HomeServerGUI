@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"io/ioutil"
 	"log"
 	"mime"
 	"net"
@@ -107,6 +106,7 @@ func (s *Server) Start(addr string) error {
 	mux.HandleFunc("/api/packages/clean", s.allow(s.handlePackagesClean, packageGroups...))
 	mux.HandleFunc("/api/packages/search", s.handlePackagesSearch)
 	mux.HandleFunc("/api/packages/updates", s.handlePackagesUpdates)
+	mux.HandleFunc("/api/packages/status", s.handlePackagesStatus)
 
 	// File routes
 	mux.HandleFunc("/api/files/browse", s.handleFilesBrowse)
@@ -157,6 +157,7 @@ func (s *Server) Start(addr string) error {
 	// System routes
 	mux.HandleFunc("/api/system/reboot-required", s.handleRebootStatus)
 	mux.HandleFunc("/api/system/reboot", s.allow(s.handleReboot, rebootGroups...))
+	mux.HandleFunc("/api/system/shutdown", s.allow(s.handleShutdown, rebootGroups...))
 	mux.HandleFunc("/api/system/network", s.handleSystemNetwork)
 
 	// Systemd services
@@ -509,6 +510,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"docker":        s.can(r, dockerGroups...),
 		"packages":      s.can(r, packageGroups...),
 		"reboot":        s.can(r, rebootGroups...),
+		"shutdown":      s.can(r, rebootGroups...),
 	})
 }
 
@@ -606,12 +608,24 @@ func (s *Server) handlePackagesUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.wantsPackageStream(r) {
+		s.handlePackagesUpdateStream(w)
+		return
+	}
+
 	// Package operations can take minutes; don't cut the response at WriteTimeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	result := s.pkgManager.Update()
 	s.pkgManager.RefreshStatus(false)
 	writeJSON(w, http.StatusOK, result)
+}
+
+type packageUpgradeRequest struct {
+	Packages []string `json:"packages"`
+	// Refresh first fetches the package lists, so "update all" upgrades
+	// against the newest index. Ignored when specific packages are named.
+	Refresh bool `json:"refresh"`
 }
 
 // handlePackagesUpgrade upgrades packages.
@@ -621,14 +635,15 @@ func (s *Server) handlePackagesUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req struct {
-		Packages []string `json:"packages"`
-		// Refresh first fetches the package lists, so "update all" upgrades
-		// against the newest index. Ignored when specific packages are named.
-		Refresh bool `json:"refresh"`
+	var req packageUpgradeRequest
+	if !decodeJSONBody(w, r, 1<<20, &req) {
+		return
 	}
-	body, _ := ioutil.ReadAll(r.Body)
-	json.Unmarshal(body, &req)
+
+	if s.wantsPackageStream(r) {
+		s.handlePackagesUpgradeStream(w, req)
+		return
+	}
 
 	// Package operations can take minutes; don't cut the response at WriteTimeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -692,6 +707,23 @@ func (s *Server) handlePackagesUpdates(w http.ResponseWriter, r *http.Request) {
 		packages.UpdateStatus
 		IntervalMinutes int `json:"interval_minutes"`
 	}{s.pkgManager.Status(), interval})
+}
+
+// handlePackagesStatus returns lightweight cached package update metadata,
+// without listing all packages.
+func (s *Server) handlePackagesStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	st := s.pkgManager.Status()
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"updates_available_count": st.Count,
+		"checking":                st.Checking,
+		"checked_at":              st.CheckedAt,
+		"error":                   st.Error,
+	})
 }
 
 // actorFor returns the Linux account file operations run as: the signed-in
