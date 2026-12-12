@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mime/multipart"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -45,10 +43,17 @@ func (m *FileManager) Browse(path string) (map[string]interface{}, error) {
 		if err != nil {
 			continue
 		}
+		isDir := entry.IsDir()
+		if entry.Type()&os.ModeSymlink != 0 {
+			// Show a link to a directory as a directory so it can be opened.
+			if target, err := os.Stat(filepath.Join(clean, entry.Name())); err == nil {
+				isDir = target.IsDir()
+			}
+		}
 		items = append(items, map[string]interface{}{
 			"name":     entry.Name(),
 			"path":     filepath.Join(clean, entry.Name()),
-			"is_dir":   entry.IsDir(),
+			"is_dir":   isDir,
 			"size":     info.Size(),
 			"mode":     info.Mode().String(),
 			"modified": info.ModTime().UTC(),
@@ -63,15 +68,6 @@ func (m *FileManager) Browse(path string) (map[string]interface{}, error) {
 		"path":  clean,
 		"items": items,
 	}, nil
-}
-
-// ReadFile reads a file from disk.
-func (m *FileManager) ReadFile(path string) ([]byte, error) {
-	clean, err := m.resolvePath(path, false)
-	if err != nil {
-		return nil, err
-	}
-	return os.ReadFile(clean)
 }
 
 // WriteFile writes bytes to a file.
@@ -111,18 +107,19 @@ func (m *FileManager) CreateDir(path string) error {
 	return os.MkdirAll(clean, 0755)
 }
 
-// Delete removes a file or directory recursively.
+// Delete removes a file or directory recursively. A symbolic link is removed
+// itself, never the thing it points to.
 func (m *FileManager) Delete(path string) error {
-	clean, err := m.resolvePath(path, false)
+	clean, err := m.resolvePath(path, true)
 	if err != nil {
 		return err
 	}
 	return os.RemoveAll(clean)
 }
 
-// Rename renames a file or directory.
+// Rename renames a file or directory (a symbolic link is renamed itself).
 func (m *FileManager) Rename(oldPath, newPath string) error {
-	src, err := m.resolvePath(oldPath, false)
+	src, err := m.resolvePath(oldPath, true)
 	if err != nil {
 		return err
 	}
@@ -186,8 +183,8 @@ func (m *FileManager) ChangeOwner(path string, uid, gid int) error {
 	return os.Chown(clean, uid, gid)
 }
 
-// UploadFile stores an uploaded multipart file in destDir.
-func (m *FileManager) UploadFile(file multipart.File, header *multipart.FileHeader, destDir string) error {
+// SaveUpload stores uploaded content as a file named name inside destDir.
+func (m *FileManager) SaveUpload(destDir, name string, r io.Reader) error {
 	baseDir, err := m.resolvePath(destDir, false)
 	if err != nil {
 		return err
@@ -196,7 +193,7 @@ func (m *FileManager) UploadFile(file multipart.File, header *multipart.FileHead
 		return err
 	}
 
-	name := filepath.Base(header.Filename)
+	name = filepath.Base(name)
 	if name == "." || name == "" || strings.ContainsRune(name, os.PathSeparator) || strings.Contains(name, "..") {
 		return fmt.Errorf("invalid upload filename")
 	}
@@ -207,22 +204,8 @@ func (m *FileManager) UploadFile(file multipart.File, header *multipart.FileHead
 	}
 	defer out.Close()
 
-	_, err = io.Copy(out, file)
+	_, err = io.Copy(out, r)
 	return err
-}
-
-// DownloadFile returns file bytes and a detected content type.
-func (m *FileManager) DownloadFile(path string) ([]byte, string, error) {
-	clean, err := m.resolvePath(path, false)
-	if err != nil {
-		return nil, "", err
-	}
-	data, err := os.ReadFile(clean)
-	if err != nil {
-		return nil, "", err
-	}
-	contentType := http.DetectContentType(data)
-	return data, contentType, nil
 }
 
 func (m *FileManager) resolvePath(path string, allowNotExist bool) (string, error) {

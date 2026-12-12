@@ -14,6 +14,7 @@ type Config struct {
 	Server   ServerConfig   `json:"server"`
 	Auth     AuthConfig     `json:"auth"`
 	UI       UIConfig       `json:"ui"`
+	Packages PackagesConfig `json:"packages"`
 	Docker   DockerConfig   `json:"docker"`
 	Features FeaturesConfig `json:"features"`
 }
@@ -116,6 +117,13 @@ type UIConfig struct {
 	DarkMode    bool   `json:"dark_mode"`
 }
 
+// PackagesConfig holds the background package-update check settings.
+type PackagesConfig struct {
+	// CheckIntervalMinutes is how often the package lists are refreshed in the
+	// background. 0 disables the check.
+	CheckIntervalMinutes int `json:"check_interval_minutes"`
+}
+
 // DockerConfig holds Docker integration settings.
 type DockerConfig struct {
 	Enabled bool   `json:"enabled"`
@@ -153,6 +161,7 @@ func DefaultConfig() *Config {
 			AccentColor: "#3b82f6",
 			DarkMode:    true,
 		},
+		Packages: PackagesConfig{CheckIntervalMinutes: 360},
 		Docker: DockerConfig{
 			Enabled: true,
 			Host:    "unix:///var/run/docker.sock",

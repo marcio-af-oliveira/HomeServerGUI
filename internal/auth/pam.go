@@ -40,10 +40,6 @@ var ErrInvalidCredentials = errors.New("invalid credentials")
 // ErrAccountDisabled is returned when the account is locked or expired.
 var ErrAccountDisabled = errors.New("account is disabled")
 
-// ErrNotInRootGroup is returned for every account that is not a member of the
-// root group (GID 0).
-var ErrNotInRootGroup = errors.New("only members of the root group can sign in")
-
 // shadowEntry represents a line from /etc/shadow.
 type shadowEntry struct {
 	Username string
@@ -57,7 +53,7 @@ type shadowEntry struct {
 	Reserved string
 }
 
-// Verifier authenticates members of the root group against /etc/shadow.
+// Verifier authenticates Linux accounts against /etc/shadow.
 type Verifier struct {
 	shadowPath string
 	groupPath  string
@@ -76,6 +72,17 @@ type Identity struct {
 	Username string
 	UID      int
 	Home     string
+}
+
+// AccountValid reports whether the account still exists with the same UID, so
+// a session cannot outlive a deleted or recreated account.
+func (v *Verifier) AccountValid(username string, uid int) bool {
+	u, err := user.Lookup(username)
+	if err != nil {
+		return false
+	}
+	current, err := strconv.Atoi(u.Uid)
+	return err == nil && current == uid
 }
 
 // InRootGroup reports whether the account exists and belongs to the root group
@@ -109,9 +116,9 @@ func (v *Verifier) InRootGroup(username string) bool {
 }
 
 // Authenticate verifies a username/password combination against the host's
-// Linux account database. Only members of the root group (GID 0) may sign in.
-// That is checked before the password is examined, so the password of any
-// other account can never be tried.
+// Linux account database. Any account with a usable password may sign in; what
+// it can then do is decided by the operating system, because file operations
+// run as that account.
 func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 	if !validUsername.MatchString(username) || password == "" ||
 		len(password) > maxPasswordLen || strings.ContainsRune(password, 0) {
@@ -119,8 +126,8 @@ func (v *Verifier) Authenticate(username, password string) (*Identity, error) {
 	}
 
 	u, err := user.Lookup(username)
-	if err != nil || !v.InRootGroup(u.Username) {
-		return nil, ErrNotInRootGroup
+	if err != nil {
+		return nil, ErrInvalidCredentials
 	}
 
 	entry, err := v.getShadowEntry(u.Username)

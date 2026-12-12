@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -66,6 +67,9 @@ type UpdateResult struct {
 type Manager struct {
 	detected PackageManager
 	managers []PackageManager
+
+	statusMu sync.Mutex
+	status   UpdateStatus
 }
 
 // allowedPackageChars defines allowed characters in package names.

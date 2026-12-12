@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,8 @@ type Server struct {
 	dockerManager    *docker.Manager
 	wsClients        map[http.ResponseWriter]bool
 	httpServer       *http.Server
+	bgCancel         context.CancelFunc
+	cfgMu            sync.RWMutex
 	loginMu          sync.Mutex
 	failedLogins     map[string]int
 	blockedUntil     map[string]time.Time
@@ -84,10 +87,11 @@ func New(cfg *config.Config) (*Server, error) {
 func (s *Server) Start(addr string) error {
 	mux := http.NewServeMux()
 
-	// Auth routes (the only public API routes)
+	// Auth routes and public branding (the only routes reachable without a session)
 	mux.HandleFunc("/api/auth/login", s.handleLogin)
 	mux.HandleFunc("/api/auth/logout", s.handleLogout)
 	mux.HandleFunc("/api/auth/me", s.handleMe)
+	mux.HandleFunc("/api/branding", s.handleBranding)
 
 	// Metrics routes
 	mux.HandleFunc("/api/metrics", s.handleMetrics)
@@ -95,8 +99,8 @@ func (s *Server) Start(addr string) error {
 
 	// Package routes
 	mux.HandleFunc("/api/packages", s.handlePackages)
-	mux.HandleFunc("/api/packages/update", s.handlePackagesUpdate)
-	mux.HandleFunc("/api/packages/upgrade", s.handlePackagesUpgrade)
+	mux.HandleFunc("/api/packages/update", s.privileged(s.handlePackagesUpdate))
+	mux.HandleFunc("/api/packages/upgrade", s.privileged(s.handlePackagesUpgrade))
 	mux.HandleFunc("/api/packages/search", s.handlePackagesSearch)
 	mux.HandleFunc("/api/packages/updates", s.handlePackagesUpdates)
 
@@ -120,21 +124,21 @@ func (s *Server) Start(addr string) error {
 	// Disk routes
 	mux.HandleFunc("/api/disks", s.handleDisksList)
 	mux.HandleFunc("/api/disks/usage", s.handleDisksUsage)
-	mux.HandleFunc("/api/disks/mount", s.handleDisksMount)
-	mux.HandleFunc("/api/disks/unmount", s.handleDisksUnmount)
+	mux.HandleFunc("/api/disks/mount", s.privileged(s.handleDisksMount))
+	mux.HandleFunc("/api/disks/unmount", s.privileged(s.handleDisksUnmount))
 	mux.HandleFunc("/api/disks/fstab", s.handleDisksFstab)
 
 	// User routes
 	mux.HandleFunc("/api/users", s.handleUsers)
 	mux.HandleFunc("/api/users/groups", s.handleUserGroups)
 
-	// Docker routes
-	mux.HandleFunc("/api/docker/info", s.handleDockerInfo)
-	mux.HandleFunc("/api/docker/containers", s.handleDockerContainers)
-	mux.HandleFunc("/api/docker/containers/start", s.handleDockerStart)
-	mux.HandleFunc("/api/docker/containers/stop", s.handleDockerStop)
-	mux.HandleFunc("/api/docker/containers/restart", s.handleDockerRestart)
-	mux.HandleFunc("/api/docker/containers/logs", s.handleDockerLogs)
+	// Docker routes (the Docker socket is root-equivalent, so root group only)
+	mux.HandleFunc("/api/docker/info", s.privileged(s.handleDockerInfo))
+	mux.HandleFunc("/api/docker/containers", s.privileged(s.handleDockerContainers))
+	mux.HandleFunc("/api/docker/containers/start", s.privileged(s.handleDockerStart))
+	mux.HandleFunc("/api/docker/containers/stop", s.privileged(s.handleDockerStop))
+	mux.HandleFunc("/api/docker/containers/restart", s.privileged(s.handleDockerRestart))
+	mux.HandleFunc("/api/docker/containers/logs", s.privileged(s.handleDockerLogs))
 
 	// Settings routes
 	mux.HandleFunc("/api/settings", s.handleSettings)
@@ -146,6 +150,14 @@ func (s *Server) Start(addr string) error {
 	mux.Handle("/", http.HandlerFunc(s.serveFrontend))
 
 	handler := s.corsMiddleware(s.loggingMiddleware(s.authMiddleware(mux)))
+
+	bgCtx, cancel := context.WithCancel(context.Background())
+	s.bgCancel = cancel
+	s.pkgManager.StartAutoCheck(bgCtx, func() time.Duration {
+		s.cfgMu.RLock()
+		defer s.cfgMu.RUnlock()
+		return time.Duration(s.cfg.Packages.CheckIntervalMinutes) * time.Minute
+	})
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -160,9 +172,17 @@ func (s *Server) Start(addr string) error {
 	return srv.ListenAndServe()
 }
 
+type ctxKey struct{}
+
+// sessionFrom returns the session attached by authMiddleware.
+func sessionFrom(r *http.Request) *auth.Session {
+	sess, _ := r.Context().Value(ctxKey{}).(*auth.Session)
+	return sess
+}
+
 // sessionFor returns the live session for a request, or the HTTP status and
-// message to reject it with. Root-group membership is checked on every
-// request, so a session can never outlive the account's membership.
+// message to reject it with. The account is re-checked on every request, so a
+// session cannot outlive a deleted account.
 func (s *Server) sessionFor(r *http.Request) (*auth.Session, int, string) {
 	token := s.getSessionToken(r)
 	if token == "" {
@@ -172,25 +192,52 @@ func (s *Server) sessionFor(r *http.Request) (*auth.Session, int, string) {
 	if sess == nil {
 		return nil, http.StatusUnauthorized, "Session expired"
 	}
-	if !s.authVerifier.InRootGroup(sess.Username) {
+	if !s.authVerifier.AccountValid(sess.Username, sess.UID) {
 		s.sessionMgr.Remove(token)
-		return nil, http.StatusForbidden, "Only members of the root group can use this application"
+		return nil, http.StatusUnauthorized, "This account no longer exists"
 	}
 	return sess, 0, ""
 }
 
-// authMiddleware requires a valid session of a root-group member for every API
-// route and the
-// websocket, except the login endpoints. New routes are protected by default.
+// isPrivileged reports whether the signed-in user belongs to the root group,
+// which is required for system-wide changes (packages, mounts, Docker, users,
+// settings). Files are different: they are accessed as the user itself.
+func (s *Server) isPrivileged(r *http.Request) bool {
+	sess := sessionFrom(r)
+	return sess != nil && s.authVerifier.InRootGroup(sess.Username)
+}
+
+func (s *Server) requirePrivileged(w http.ResponseWriter, r *http.Request) bool {
+	if s.isPrivileged(r) {
+		return true
+	}
+	writeError(w, http.StatusForbidden, "You don't have permission to do this: it requires membership of the root group")
+	return false
+}
+
+// privileged restricts a whole route to root-group members.
+func (s *Server) privileged(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.requirePrivileged(w, r) {
+			h(w, r)
+		}
+	}
+}
+
+// authMiddleware requires a valid session for every API route and the
+// websocket, except the login endpoints and the public branding. New routes
+// are protected by default.
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		protected := (strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/api/auth/")) || p == "/ws"
+		protected := (strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/api/auth/") && p != "/api/branding") || p == "/ws"
 		if protected {
-			if _, status, msg := s.sessionFor(r); status != 0 {
+			sess, status, msg := s.sessionFor(r)
+			if status != 0 {
 				writeError(w, status, msg)
 				return
 			}
+			r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, sess))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -320,10 +367,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		log.Printf("auth: failed login for %q from %s: %v", req.Username, s.clientIP(r), err)
 		s.recordFailedLogin(r)
 		time.Sleep(400 * time.Millisecond)
-		if errors.Is(err, auth.ErrNotInRootGroup) {
-			writeError(w, http.StatusForbidden, "Only members of the root group can sign in")
-			return
-		}
 		if errors.Is(err, auth.ErrAccountDisabled) {
 			writeError(w, http.StatusUnauthorized, "This account has no usable password (it is locked or expired)")
 			return
@@ -398,6 +441,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"authenticated": true,
 		"username":      session.Username,
+		"privileged":    s.authVerifier.InRootGroup(session.Username),
 	})
 }
 
@@ -499,6 +543,7 @@ func (s *Server) handlePackagesUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	result := s.pkgManager.Update()
+	s.pkgManager.RefreshStatus(false)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -519,6 +564,7 @@ func (s *Server) handlePackagesUpgrade(w http.ResponseWriter, r *http.Request) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
 	result := s.pkgManager.Upgrade(req.Packages)
+	s.pkgManager.RefreshStatus(false)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -544,23 +590,78 @@ func (s *Server) handlePackagesSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"packages": pkgs})
 }
 
-// handlePackagesUpdates checks for available updates.
+// handlePackagesUpdates returns the update status cached by the background
+// check, so the page can show it instantly.
 func (s *Server) handlePackagesUpdates(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return
 	}
 
-	pkgs, err := s.pkgManager.CheckUpdates()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	s.cfgMu.RLock()
+	interval := s.cfg.Packages.CheckIntervalMinutes
+	s.cfgMu.RUnlock()
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"updates": pkgs,
-		"count":   len(pkgs),
-	})
+	writeJSON(w, http.StatusOK, struct {
+		packages.UpdateStatus
+		IntervalMinutes int `json:"interval_minutes"`
+	}{s.pkgManager.Status(), interval})
+}
+
+// actorFor returns the Linux account file operations run as: the signed-in
+// user. Their permissions, not the server's, decide what is allowed.
+func (s *Server) actorFor(w http.ResponseWriter, r *http.Request) (*files.Actor, bool) {
+	sess := sessionFrom(r)
+	if sess == nil {
+		writeError(w, http.StatusUnauthorized, "Not authenticated")
+		return nil, false
+	}
+	actor, err := files.NewActor(sess.Username)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "This account no longer exists")
+		return nil, false
+	}
+	return actor, true
+}
+
+// writeFileError maps a failed file operation to an HTTP status.
+func writeFileError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	msg := err.Error()
+	var fe *files.Error
+	if errors.As(err, &fe) {
+		switch fe.Kind {
+		case files.KindPermission:
+			status = http.StatusForbidden
+		case files.KindNotFound:
+			status = http.StatusNotFound
+		case files.KindExists:
+			status = http.StatusConflict
+		case files.KindInvalid:
+			status = http.StatusBadRequest
+		}
+	}
+	writeError(w, status, msg)
+}
+
+// lazyWriter sends response headers only once the first byte of a streamed
+// download is ready, so a failure before that can still be reported as JSON.
+type lazyWriter struct {
+	w       http.ResponseWriter
+	start   func()
+	started bool
+}
+
+func (l *lazyWriter) begin() {
+	if !l.started {
+		l.started = true
+		l.start()
+	}
+}
+
+func (l *lazyWriter) Write(p []byte) (int, error) {
+	l.begin()
+	return l.w.Write(p)
 }
 
 // handleFilesBrowse lists directory contents.
@@ -572,16 +673,24 @@ func (s *Server) handleFilesBrowse(w http.ResponseWriter, r *http.Request) {
 
 	path := r.URL.Query().Get("path")
 	if path == "" {
-		path = "/"
+		path = sessionFrom(r).Home
+		if path == "" {
+			path = "/"
+		}
 	}
 
-	response, err := s.fileManager.Browse(path)
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	out, err := actor.Output(r.Context(), "browse", path)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeFileError(w, err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(out)
 }
 
 // handleFilesRead reads a file's contents.
@@ -597,15 +706,21 @@ func (s *Server) handleFilesRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := s.fileManager.ReadFile(path)
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	data, err := actor.Output(r.Context(), "read", path)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeFileError(w, err)
 		return
 	}
 
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Write(data)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"path":    path,
+		"content": string(data),
+		"size":    len(data),
+	})
 }
 
 // handleFilesWrite writes content to a file.
@@ -619,14 +734,18 @@ func (s *Server) handleFilesWrite(w http.ResponseWriter, r *http.Request) {
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
-	body, _ := ioutil.ReadAll(r.Body)
-	if err := json.Unmarshal(body, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "Invalid request body")
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid or too large request body")
 		return
 	}
 
-	if err := s.fileManager.WriteFile(req.Path, []byte(req.Content)); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Exec(r.Context(), strings.NewReader(req.Content), nil, "write", req.Path); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -646,8 +765,12 @@ func (s *Server) handleFilesCreate(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.CreateFile(req.Path); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "create", req.Path); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -667,8 +790,12 @@ func (s *Server) handleFilesMkdir(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.CreateDir(req.Path); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "mkdir", req.Path); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -688,8 +815,12 @@ func (s *Server) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.Delete(req.Path); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "delete", req.Path); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -710,8 +841,12 @@ func (s *Server) handleFilesRename(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.Rename(req.OldPath, req.NewPath); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "rename", req.OldPath, req.NewPath); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -732,8 +867,12 @@ func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.Copy(req.Src, req.Dst); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "copy", req.Src, req.Dst); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -754,8 +893,12 @@ func (s *Server) handleFilesChmod(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.ChangeMode(req.Path, req.Mode); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "chmod", req.Path, req.Mode); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -777,8 +920,12 @@ func (s *Server) handleFilesChown(w http.ResponseWriter, r *http.Request) {
 	body, _ := ioutil.ReadAll(r.Body)
 	json.Unmarshal(body, &req)
 
-	if err := s.fileManager.ChangeOwner(req.Path, req.UID, req.GID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "chown", req.Path, strconv.Itoa(req.UID), strconv.Itoa(req.GID)); err != nil {
+		writeFileError(w, err)
 		return
 	}
 
@@ -802,16 +949,21 @@ func (s *Server) handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, files := range r.MultipartForm.File {
-		for _, fheader := range files {
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+
+	for _, headers := range r.MultipartForm.File {
+		for _, fheader := range headers {
 			f, err := fheader.Open()
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			if err := s.fileManager.UploadFile(f, fheader, destDir); err != nil {
+			if err := actor.Exec(r.Context(), f, nil, "upload", destDir, fheader.Filename); err != nil {
 				f.Close()
-				writeError(w, http.StatusInternalServerError, err.Error())
+				writeFileError(w, err)
 				return
 			}
 			f.Close()
@@ -834,16 +986,26 @@ func (s *Server) handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, contentType, err := s.fileManager.DownloadFile(path)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	actor, ok := s.actorFor(w, r)
+	if !ok {
 		return
 	}
 
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
-	w.Write(data)
+	// Downloads can outlive the server-wide WriteTimeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+
+	out := &lazyWriter{w: w, start: func() {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+	}}
+	if err := actor.Exec(r.Context(), nil, out, "cat", path); err != nil {
+		if !out.started {
+			writeFileError(w, err)
+		}
+		return
+	}
+	out.begin() // an empty file never wrote a byte
 }
 
 // handleFilesPinned returns pinned directories.
@@ -984,6 +1146,9 @@ func (s *Server) handleDisksFstab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodPost {
+		if !s.requirePrivileged(w, r) {
+			return
+		}
 		var req disks.FstabEntry
 		body, _ := ioutil.ReadAll(r.Body)
 		json.Unmarshal(body, &req)
@@ -997,6 +1162,9 @@ func (s *Server) handleDisksFstab(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodDelete {
+		if !s.requirePrivileged(w, r) {
+			return
+		}
 		var req struct {
 			MountPoint string `json:"mount_point"`
 		}
@@ -1017,6 +1185,11 @@ func (s *Server) handleDisksFstab(w http.ResponseWriter, r *http.Request) {
 // handleUsers lists or manages users.
 func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request) {
 	includeSystem := r.URL.Query().Get("include_system") == "true"
+
+	// Listing is read-only (/etc/passwd is world-readable); changes need the root group.
+	if r.Method != http.MethodGet && !s.requirePrivileged(w, r) {
+		return
+	}
 
 	switch r.Method {
 	case http.MethodGet:
@@ -1210,9 +1383,37 @@ func (s *Server) handleDockerLogs(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(logs))
 }
 
-// handleSettings gets or updates application settings.
+// handleBranding returns the title and accent colour. It is public so the
+// login page can use them; nothing sensitive is exposed.
+func (s *Server) handleBranding(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{
+		"title":        s.cfg.UI.Title,
+		"accent_color": s.cfg.UI.AccentColor,
+	})
+}
+
+func validHexColor(c string) bool {
+	if len(c) != 7 || c[0] != '#' {
+		return false
+	}
+	_, err := strconv.ParseUint(c[1:], 16, 32)
+	return err == nil
+}
+
+// handleSettings gets or updates application settings. Settings are
+// server-wide, so changing them needs the root group.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
+		s.cfgMu.RLock()
+		defer s.cfgMu.RUnlock()
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"ui": map[string]interface{}{
 				"title":        s.cfg.UI.Title,
@@ -1225,42 +1426,75 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			"auth": map[string]interface{}{
 				"session_timeout": s.cfg.Auth.SessionTimeout,
 			},
+			"packages": map[string]interface{}{
+				"check_interval_minutes": s.cfg.Packages.CheckIntervalMinutes,
+			},
 		})
 		return
 	}
 
 	if r.Method == http.MethodPost {
-		var req struct {
-			Title        string `json:"title"`
-			AccentColor  string `json:"accent_color"`
-			DarkMode     bool   `json:"dark_mode"`
-			Port         string `json:"port"`
-			SessionTimeout int   `json:"session_timeout"`
+		if !s.requirePrivileged(w, r) {
+			return
 		}
-		body, _ := ioutil.ReadAll(r.Body)
-		if err := json.Unmarshal(body, &req); err != nil {
+
+		var req struct {
+			Title                string `json:"title"`
+			AccentColor          string `json:"accent_color"`
+			DarkMode             bool   `json:"dark_mode"`
+			Port                 string `json:"port"`
+			SessionTimeout       int    `json:"session_timeout"`
+			PackagesCheckMinutes *int   `json:"packages_check_minutes"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "Invalid request body")
 			return
 		}
 
-		if req.Title != "" {
-			s.cfg.UI.Title = req.Title
+		s.cfgMu.Lock()
+		defer s.cfgMu.Unlock()
+
+		// Work on a copy so a failed save leaves the running settings untouched.
+		next := *s.cfg
+		if title := strings.TrimSpace(req.Title); title != "" {
+			if len(title) > 60 {
+				writeError(w, http.StatusBadRequest, "The title can be at most 60 characters")
+				return
+			}
+			next.UI.Title = title
 		}
 		if req.AccentColor != "" {
-			s.cfg.UI.AccentColor = req.AccentColor
+			if !validHexColor(req.AccentColor) {
+				writeError(w, http.StatusBadRequest, "The accent colour must look like #3b82f6")
+				return
+			}
+			next.UI.AccentColor = req.AccentColor
 		}
-		s.cfg.UI.DarkMode = req.DarkMode
+		next.UI.DarkMode = req.DarkMode
 		if req.Port != "" {
-			s.cfg.Server.Port = req.Port
+			if p, err := strconv.Atoi(req.Port); err != nil || p < 1 || p > 65535 {
+				writeError(w, http.StatusBadRequest, "The port must be a number between 1 and 65535")
+				return
+			}
+			next.Server.Port = req.Port
 		}
 		if req.SessionTimeout > 0 {
-			s.cfg.Auth.SessionTimeout = req.SessionTimeout
+			next.Auth.SessionTimeout = req.SessionTimeout
+		}
+		if m := req.PackagesCheckMinutes; m != nil {
+			if *m < 0 || *m > 10080 || (*m > 0 && *m < 5) {
+				writeError(w, http.StatusBadRequest, "The update check interval must be 0 (off) or 5 to 10080 minutes")
+				return
+			}
+			next.Packages.CheckIntervalMinutes = *m
 		}
 
-		if err := s.cfg.Save("/etc/homeserver-ui/config.json"); err != nil {
+		if err := next.Save("/etc/homeserver-ui/config.json"); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		*s.cfg = next
 
 		writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 		return
@@ -1276,6 +1510,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 // Shutdown gracefully shuts down the server and closes WebSocket connections.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
 	if s.httpServer != nil {
 		return s.httpServer.Shutdown(ctx)
 	}

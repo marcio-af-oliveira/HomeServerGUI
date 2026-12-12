@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/config"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/files"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/server"
 )
 
@@ -22,6 +23,12 @@ var (
 )
 
 func main() {
+	// The server re-runs this binary, as the signed-in Linux user, to perform
+	// file operations with that user's permissions.
+	if len(os.Args) > 1 && os.Args[1] == files.HelperArg {
+		os.Exit(files.RunHelper(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
 	configPath := flag.String("config", "/etc/homeserver-ui/config.json", "Path to configuration file")
 	printVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
