@@ -14,7 +14,7 @@
       :class="ui.collapsed ? 'w-16' : 'w-60'"
     >
       <div class="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
-        <span class="chip"><Icon name="server" :size="22" /></span>
+        <img src="/logo.svg" alt="HomeServerUI" class="h-8 w-8 rounded-md object-cover" />
         <span v-if="!ui.collapsed" class="truncate text-lg font-semibold tracking-tight">{{ branding.title }}</span>
       </div>
 
@@ -47,7 +47,7 @@
         class="absolute inset-y-0 left-0 flex w-64 max-w-[85vw] flex-col border-r border-border bg-card shadow-xl"
       >
         <div class="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
-          <span class="chip"><Icon name="server" :size="22" /></span>
+          <img src="/logo.svg" alt="HomeServerUI" class="h-8 w-8 rounded-md object-cover" />
           <span class="flex-1 truncate text-lg font-semibold tracking-tight">{{ branding.title }}</span>
           <button
             ref="closeButton"

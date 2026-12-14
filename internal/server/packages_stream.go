@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/packages"
@@ -25,6 +26,15 @@ func setSSEHeaders(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+}
+
+func writeSSEComment(w http.ResponseWriter, flusher http.Flusher, comment string) bool {
+	if _, err := fmt.Fprintf(w, ": %s\n\n", comment); err != nil {
+		return false
+	}
+	flusher.Flush()
+	return true
 }
 
 func writeSSEEvent(w http.ResponseWriter, flusher http.Flusher, event string, payload interface{}) bool {
@@ -59,29 +69,56 @@ func progressFromLine(line string) (int, bool) {
 }
 
 func (s *Server) streamPackageCommand(w http.ResponseWriter, flusher http.Flusher, stage string, step, total int, command []string) (int, error) {
-	_ = writeSSEEvent(w, flusher, "status", map[string]interface{}{
+	var writeMu sync.Mutex
+	writeEvent := func(event string, payload interface{}) bool {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return writeSSEEvent(w, flusher, event, payload)
+	}
+	writeComment := func(comment string) bool {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return writeSSEComment(w, flusher, comment)
+	}
+
+	_ = writeEvent("status", map[string]interface{}{
 		"stage":   stage,
 		"label":   stage,
 		"running": true,
 	})
-	_ = writeSSEEvent(w, flusher, "progress", map[string]interface{}{
+	_ = writeEvent("progress", map[string]interface{}{
 		"stage": stage,
 		"step":  step,
 		"total": total,
 	})
+
+	stopKeepAlive := make(chan struct{})
+	defer close(stopKeepAlive)
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopKeepAlive:
+				return
+			case <-ticker.C:
+				_ = writeComment("keepalive")
+			}
+		}
+	}()
 
 	exitCode, err := s.pkgManager.StreamCommand(45*time.Minute, command, func(line string, isStderr bool) {
 		streamName := "stdout"
 		if isStderr {
 			streamName = "stderr"
 		}
-		_ = writeSSEEvent(w, flusher, "line", map[string]interface{}{
+		_ = writeEvent("line", map[string]interface{}{
 			"stage":  stage,
 			"stream": streamName,
 			"text":   line,
 		})
 		if pct, ok := progressFromLine(line); ok {
-			_ = writeSSEEvent(w, flusher, "progress", map[string]interface{}{
+			_ = writeEvent("progress", map[string]interface{}{
 				"stage":   stage,
 				"step":    step,
 				"total":   total,
@@ -90,7 +127,7 @@ func (s *Server) streamPackageCommand(w http.ResponseWriter, flusher http.Flushe
 		}
 	})
 	if err == nil {
-		_ = writeSSEEvent(w, flusher, "progress", map[string]interface{}{
+		_ = writeEvent("progress", map[string]interface{}{
 			"stage":   stage,
 			"step":    step,
 			"total":   total,
