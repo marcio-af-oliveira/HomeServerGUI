@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"io/fs"
 	"log"
@@ -300,11 +301,55 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) getSessionToken(r *http.Request) string {
-	cookie, err := r.Cookie("session")
-	if err != nil {
+	name := s.sessionCookieName()
+	cookie, err := r.Cookie(name)
+	if err == nil {
+		return cookie.Value
+	}
+	// Legacy fallback for older deployments.
+	legacy, legacyErr := r.Cookie("session")
+	if legacyErr != nil {
 		return ""
 	}
-	return cookie.Value
+	return legacy.Value
+}
+
+func (s *Server) sessionCookieName() string {
+	name := strings.TrimSpace(s.cfg.Auth.SessionCookieName)
+	if name == "" {
+		instance := strings.TrimSpace(s.cfg.UI.Title)
+		if instance == "" {
+			instance = strings.TrimSpace(s.cfg.Server.Host)
+		}
+		if instance == "" {
+			instance = "homeserver"
+		}
+
+		instance = strings.ToLower(instance)
+		slug := strings.Builder{}
+		lastUnderscore := false
+		for _, r := range instance {
+			switch {
+			case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+				slug.WriteRune(r)
+				lastUnderscore = false
+			default:
+				if !lastUnderscore {
+					slug.WriteByte('_')
+					lastUnderscore = true
+				}
+			}
+		}
+		base := strings.Trim(slug.String(), "_")
+		if base == "" {
+			base = "instance"
+		}
+
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(s.cfg.Server.Host + "|" + s.cfg.Server.Port + "|" + s.cfg.UI.Title))
+		return fmt.Sprintf("hsui_%s_%08x", base, h.Sum32())
+	}
+	return name
 }
 
 // corsMiddleware adds CORS headers.
@@ -449,7 +494,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	secureCookie := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     "session",
+		Name:     s.sessionCookieName(),
 		Value:    session.Token(),
 		Path:     "/",
 		HttpOnly: true,
@@ -476,6 +521,16 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		s.sessionMgr.Remove(token)
 	}
 
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.sessionCookieName(),
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+
+	// Also clear the legacy cookie name from older versions.
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    "",
@@ -1550,7 +1605,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				"port": s.cfg.Server.Port,
 			},
 			"auth": map[string]interface{}{
-				"session_timeout": s.cfg.Auth.SessionTimeout,
+				"session_timeout":     s.cfg.Auth.SessionTimeout,
+				"session_cookie_name": s.cfg.Auth.SessionCookieName,
+				"session_cookie_effective": s.sessionCookieName(),
 			},
 			"packages": map[string]interface{}{
 				"check_interval_minutes": s.cfg.Packages.CheckIntervalMinutes,

@@ -61,6 +61,7 @@ type AuthConfig struct {
 	SessionTimeout int    `json:"session_timeout"`
 	RequireSudo    bool   `json:"require_sudo"`
 	DefaultPort    string `json:"default_port"`
+	SessionCookieName string `json:"session_cookie_name"`
 }
 
 // UnmarshalJSON accepts default_port as either a string or a number.
@@ -69,6 +70,7 @@ func (a *AuthConfig) UnmarshalJSON(data []byte) error {
 		SessionTimeout int             `json:"session_timeout"`
 		RequireSudo    bool            `json:"require_sudo"`
 		DefaultPort    json.RawMessage `json:"default_port"`
+			SessionCookieName string      `json:"session_cookie_name"`
 	}
 
 	var raw rawAuthConfig
@@ -84,6 +86,7 @@ func (a *AuthConfig) UnmarshalJSON(data []byte) error {
 	a.SessionTimeout = raw.SessionTimeout
 	a.RequireSudo = raw.RequireSudo
 	a.DefaultPort = defaultPort
+		a.SessionCookieName = raw.SessionCookieName
 	return nil
 }
 
@@ -155,6 +158,7 @@ func DefaultConfig() *Config {
 			SessionTimeout: 86400,
 			RequireSudo:    true,
 			DefaultPort:    "4500",
+			SessionCookieName: "",
 		},
 		UI: UIConfig{
 			Title:       "HomeServerUI",

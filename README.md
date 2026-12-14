@@ -79,6 +79,24 @@ The frontend is embedded into the Go binary during build. Node.js is required on
 - Failed logins are rate limited per client address
 - The server runs as root so it can verify passwords and switch to other users; keep it on a trusted network or behind an HTTPS reverse proxy, since the built-in server speaks plain HTTP
 
+## Running Multiple Instances Behind One Domain
+
+If you publish more than one HomeServerUI instance through the same browser origin (for example one domain with different proxy paths), HomeServerUI now generates a unique cookie name per instance automatically.
+
+The generated name is deterministic and based on the configured server identity (UI title, host, port), so each instance keeps an independent session by default.
+
+You can still override it manually in `/etc/homeserver-ui/config.json` if needed:
+
+```json
+{
+	"auth": {
+		"session_cookie_name": "homeserver_ui_session_a"
+	}
+}
+```
+
+Use a different value on the other server, for example `homeserver_ui_session_b`, then restart both services.
+
 ## License
 
 MIT License
