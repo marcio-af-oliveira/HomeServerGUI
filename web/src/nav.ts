@@ -15,5 +15,6 @@ export const navItems: NavItem[] = [
   { label: 'Packages', icon: 'package', to: '/packages' },
   { label: 'Disks', icon: 'hard-drive', to: '/disks' },
   { label: 'Services', icon: 'settings', to: '/services' },
+  { label: 'Terminal', icon: 'terminal', to: '/terminal' },
   { label: 'Docker', icon: 'container', to: '/docker' },
 ]

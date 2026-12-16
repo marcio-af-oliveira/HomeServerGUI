@@ -17,7 +17,7 @@ static Go binary serves an embedded Vue 3 SPA and talks directly to the host OS
   - `server/` — HTTP mux, all handlers (`server.go`), ops, reboot, package streaming. Serves embedded SPA.
   - `auth/` — PAM/`/etc/shadow` login; session cookie.
   - `config/` — JSON config load.
-  - `disks/`, `files/`, `docker/`, `metrics/`, `network/`, `packages/`, `services/`, `users/` — one package per domain; shell out to system tools (lsblk, systemctl, docker, etc.).
+  - `disks/`, `files/`, `docker/`, `metrics/`, `network/`, `packages/`, `services/`, `users/`, `terminal/` — one package per domain; `terminal/` runs a real shell on a PTY (stdlib ioctl PTY, no external deps) as the session user.
 - `web/` — ALL Node/JS/TS code (Vue app): `src/components/*.vue` (one per page), `src/store/*.ts` (Pinia), `src/router/index.ts`, `src/main.ts`.
 - `build/` — install.sh, release packaging. `Makefile` — build orchestration.
 
@@ -30,6 +30,7 @@ static Go binary serves an embedded Vue 3 SPA and talks directly to the host OS
 - docker: `/docker/info`, `/docker/containers`, `/containers/start|stop|restart|logs`
 - system: `/system/network`, `/system/reboot`, `/system/reboot-required`, `/system/shutdown`
 - users: `/users`, `/users/groups` — services: `/services/`
+- terminal: `POST /terminal` (start shell as session user), `GET /terminal/stream?id` (SSE raw output), `POST /terminal/input`, `POST /terminal/resize` — gated by `features.terminal`; sessions owned by the opening user
 - Access control via `s.privileged()` / `s.allow(handler, groups...)` middleware.
 
 ## Data Flow

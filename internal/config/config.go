@@ -141,6 +141,7 @@ type FeaturesConfig struct {
 	Disks    bool `json:"disks"`
 	Users    bool `json:"users"`
 	Docker   bool `json:"docker"`
+	Terminal bool `json:"terminal"`
 }
 
 // DefaultConfig returns a configuration with sensible defaults.
@@ -177,6 +178,7 @@ func DefaultConfig() *Config {
 			Disks:    true,
 			Users:    true,
 			Docker:   true,
+			Terminal: true,
 		},
 	}
 }

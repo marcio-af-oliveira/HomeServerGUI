@@ -27,6 +27,7 @@ import (
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/metrics"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/packages"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/services"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/terminal"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/users"
 )
 
@@ -56,6 +57,7 @@ type Server struct {
 	diskManager      *disks.Manager
 	userManager      *users.Manager
 	dockerManager    *docker.Manager
+	terminals        *terminal.Manager
 	wsClients        map[http.ResponseWriter]bool
 	httpServer       *http.Server
 	bgCancel         context.CancelFunc
@@ -78,6 +80,7 @@ func New(cfg *config.Config) (*Server, error) {
 		diskManager:     disks.NewManager(),
 		userManager:     users.NewManager(),
 		dockerManager:   docker.NewManager(cfg.Docker.Host, cfg.Docker.Enabled),
+		terminals:       terminal.NewManager(),
 		wsClients:       make(map[http.ResponseWriter]bool),
 		failedLogins:    make(map[string]int),
 		blockedUntil:    make(map[string]time.Time),
@@ -165,6 +168,12 @@ func (s *Server) Start(addr string) error {
 	// Systemd services
 	mux.HandleFunc("/api/services", s.handleServices)
 	mux.HandleFunc("/api/services/", s.handleServiceSubresource)
+
+	// Terminal (interactive shell as the signed-in user)
+	mux.HandleFunc("/api/terminal", s.handleTerminalCreate)
+	mux.HandleFunc("/api/terminal/stream", s.handleTerminalStream)
+	mux.HandleFunc("/api/terminal/input", s.handleTerminalInput)
+	mux.HandleFunc("/api/terminal/resize", s.handleTerminalResize)
 
 	// WebSocket
 	mux.HandleFunc("/ws", s.handleWebSocket)
@@ -1696,6 +1705,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.bgCancel != nil {
 		s.bgCancel()
 	}
+	s.terminals.CloseAll()
 	if s.httpServer != nil {
 		return s.httpServer.Shutdown(ctx)
 	}

@@ -17,6 +17,8 @@
 - Users: manage system users and groups.
 - Docker: info, container list/start/stop/restart, logs; gated to docker group.
 - System: network info, reboot, shutdown, reboot-required indicator.
+- Terminal: interactive shell on a PTY as the signed-in user (SSE output +
+  POST input/resize, xterm.js UI at /terminal), gated by features.terminal.
 - Settings & branding: title, accent color, logo, dark mode; feature toggles.
 - Build: multi-arch release pipeline (Makefile + GitHub Actions, tag-driven).
 
@@ -33,10 +35,12 @@
 - 9a9042b — services feature + disks/network/packages updates.
 
 ## Known Issues / Watch Items
-- **Zero tests exist in the repo** (no `*_test.go`, no frontend runner).
-  Policy in `memory-bank/testing.md`: every new feature/fix must ship with
-  tests and a passing `make test` run — start building the required matrix.
-- No frontend test runner configured; only `go test ./...` exists (trivial pass).
+- **Zero tests until 2025-12-14**; `internal/terminal` + `internal/server`
+  now have the first tests. The rest of the matrix in `testing.md` is still open.
+- Main JS bundle is ~600 kB minified since xterm.js joined — consider
+  code-splitting Terminal.vue (Vite emits a chunk-size warning).
+- No frontend test runner configured; only `go test ./...` exists beyond the
+  new terminal tests.
 - Version-dependent: Node 24 required (engines pin `>=24 <25`).
 - `go.mod.bak` sits in the repo root (leftover artifact).
 - Legacy `session` cookie fallback exists for old deployments — keep until

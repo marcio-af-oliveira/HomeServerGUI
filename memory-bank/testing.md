@@ -1,9 +1,15 @@
 # Testing — HomeServerUI
 
 ## Current Test Inventory
-**There are ZERO tests in this repository.** No `*_test.go` files exist anywhere;
-no frontend test runner is configured (no Vitest/Jest, no `*.spec.*` files).
-`make test` (`go test ./...`) currently passes trivially and proves nothing.
+First tests landed with the terminal feature (2025-12-14):
+- `internal/terminal/terminal_test.go` — passwd shell parsing, parseUint32,
+  account resolution, manager owner isolation, close idempotency, and a real
+  PTY integration test (spawns a shell, echoes a probe, resizes; skips when
+  /dev/ptmx is unavailable).
+- `internal/server/terminal_test.go` — parseTerminalDim table, disabled
+  feature 403, method 405, unauthenticated 401, invalid body 400, unknown
+  session 404 on all four terminal handlers.
+Everything else is still untested; `make test` covers only these two packages.
 
 ## MANDATE — Non-Negotiable
 1. **Every new feature or bugfix MUST include tests** covering the changed
@@ -34,6 +40,7 @@ no frontend test runner is configured (no Vitest/Jest, no `*.spec.*` files).
 ## Required Test Matrix (by package — build these as each area is touched)
 | Package / area | Tests required |
 |---|---|
+| `internal/terminal` | DONE (first real tests): passwd parsing, manager ownership, PTY echo integration test |
 | `internal/config` | Load with missing file → defaults; port/`default_port` as string AND number; invalid JSON → error; Save round-trip |
 | `internal/auth` | `Verifier`: valid/invalid credentials, `AccountValid` after user change, username regexp, password length cap; `SessionManager`: create/get/expiry/remove; failed-login rate limiting (`failedLogins`/`blockedUntil`) |
 | `internal/server` | `authMiddleware`: protects `/api/*`, exempts `/api/auth/login` + `/api/branding` + `/ws` handling; `allow`/`privileged` 403 vs 200 by group; session cookie name slugging (incl. collision avoidance + legacy fallback); `writeError` JSON shape; SPA fallback serving |
