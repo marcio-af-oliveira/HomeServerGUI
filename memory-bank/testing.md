@@ -1,0 +1,57 @@
+# Testing — HomeServerUI
+
+## Current Test Inventory
+**There are ZERO tests in this repository.** No `*_test.go` files exist anywhere;
+no frontend test runner is configured (no Vitest/Jest, no `*.spec.*` files).
+`make test` (`go test ./...`) currently passes trivially and proves nothing.
+
+## MANDATE — Non-Negotiable
+1. **Every new feature or bugfix MUST include tests** covering the changed
+   behavior, before the task is considered complete.
+2. **Every code change MUST run `make test` (Go) before completion** — and
+   `cd web && npx vue-tsc --noEmit && npm run build` when frontend code changed.
+   Never claim "done" without a passing test run in the trajectory.
+3. **Every bugfix MUST first include a failing test** that reproduces the bug
+   (regression test), then the fix that makes it pass.
+4. Tests, fixes, and refactors ship in the same change set — no "tests later".
+
+## Commands
+- Go: `make test` (runs `go test ./...`) · coverage: `go test ./... -cover`
+- Go vet (run with tests): `make vet`
+- Frontend (once a runner is added): `cd web && npm run test` (target: Vitest;
+  `npm ci` first — Node >= 24 < 25).
+
+## Go Test Rules
+- **Stdlib `testing` only.** No testify/gomock — the project has zero external
+  dependencies by design (`projectbrief.md`). Use table-driven tests
+  (`tests := []struct{ name string; ... }{...}` + `t.Run`).
+- Test files live next to the code: `internal/<pkg>/<file>_test.go`.
+- No tests may shell out to real system tools (`systemctl`, `apt`) or read real
+  `/etc/shadow` — inject paths/handlers (the structs already take paths, e.g.
+  `Verifier.shadowPath`, `files.NewPins(path)`); use `httptest` for handlers.
+- Never test the network by binding the real port; use `httptest.NewServer`.
+
+## Required Test Matrix (by package — build these as each area is touched)
+| Package / area | Tests required |
+|---|---|
+| `internal/config` | Load with missing file → defaults; port/`default_port` as string AND number; invalid JSON → error; Save round-trip |
+| `internal/auth` | `Verifier`: valid/invalid credentials, `AccountValid` after user change, username regexp, password length cap; `SessionManager`: create/get/expiry/remove; failed-login rate limiting (`failedLogins`/`blockedUntil`) |
+| `internal/server` | `authMiddleware`: protects `/api/*`, exempts `/api/auth/login` + `/api/branding` + `/ws` handling; `allow`/`privileged` 403 vs 200 by group; session cookie name slugging (incl. collision avoidance + legacy fallback); `writeError` JSON shape; SPA fallback serving |
+| `internal/files` | `Pins` Load/Save round-trip; helper arg dispatch (`files.HelperArg`) |
+| `internal/packages` | Package-manager detection per distro; parsing of apt/dnf/pacman/zypper/apk output (fixture strings, no real binaries); auto-check interval honored / 0 disables |
+| `internal/disks` | lsblk/mount output parsing (fixtures); fstab generation/validation |
+| `internal/metrics` | /proc parsing with fixture data; collector aggregation |
+| `internal/users`, `services`, `docker`, `network` | Output parsing with fixtures; enabled/disabled guards (docker disabled → clean 503-style error) |
+| `cmd/homeserver-ui` | `-version` flag; helper-mode dispatch via `os.Args` |
+
+## Frontend Test Matrix (target state, Vitest)
+- `store/auth.ts`: login/logout state transitions, 401 handling.
+- Axios interceptor in `main.ts`: 401 on non-auth URL → redirect to login with `redirect` query.
+- `store/theme.ts` + `store/branding.ts`: persistence from/to localStorage.
+- `utils/format.ts`, `utils/color.ts`: pure functions — full unit coverage.
+- Router guard: unauthenticated → login, `meta.public` behavior.
+
+## Coverage Targets
+- New/changed code: 100% of new branches covered by the accompanying tests.
+- Repo-wide (aspiration): keep `go test ./... -cover` rising with every task;
+  never let a merge reduce coverage.

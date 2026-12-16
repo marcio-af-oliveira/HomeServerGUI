@@ -1,0 +1,24 @@
+# .clinerules — HomeServerGUI
+
+Mandatory rules for any model/agent working in this repository.
+
+1. **Read before acting.** At the start of every task, read ONLY
+   `memory-bank/README.md` (index) and `memory-bank/activeContext.md` before any
+   other action. Then read only the memory-bank files needed for the task.
+2. **Minimal exploration.** Never explore the entire repository. Open only the
+   2 or 3 files directly related to the user's request. Never read
+   `node_modules/`, `vendor/`, `dist/`, `build/`, `package-lock.json`, or `go.sum`.
+3. **Consult conventions first.** Read `memory-bank/conventions.md` before
+   running any build or test command. Do not invent commands.
+4. **Test every change.** Every new feature or bugfix MUST include tests for
+   the changed behavior, and every bugfix MUST first add a failing regression
+   test. Run `make test` (Go) — and the frontend build/type-check for web
+   changes — before completing the task. Never claim done without a passing
+   test run. See `memory-bank/testing.md` for the matrix and rules.
+5. **Keep memory current.** Before completing any task that modifies code,
+   update `memory-bank/activeContext.md`: what changed, files touched, and
+   current state (started / debugging / testing / done). Update
+   `memory-bank/progress.md` and the other bank files when the change is a
+   milestone or corrects a recorded fact.
+6. **Be terse.** Keep responses and code comments direct and concise to save
+   context tokens. No filler prose, no restating the obvious.
