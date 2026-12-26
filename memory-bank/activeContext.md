@@ -8,8 +8,11 @@ terminal panel now fills the viewport height instead of a fixed 32rem.
 
 ## Recently Modified Files (most recent first)
 1. `web/src/components/Terminal.vue` — `term.clear()` on new session; root is
-   now `flex h-[calc(100vh-7rem)]` column with the terminal card `flex-1`
-   (header h-16 + main py-6 = 7rem budget), termEl `h-full`.
+   now `flex h-[calc(100vh-7.25rem)]` column with the terminal card `flex-1`
+   (header h-16 + 1px border + main py-6 ≈ 7.06rem; 7.25rem leaves slack so
+   no page scrollbar), termEl `h-full p-2` — the 8px inset keeps text off the
+   card's rounded-xl corners and FitAddon accounts for it (verified against
+   installed addon-fit source: parent computed content-box size is used).
 2. `internal/server/terminal.go` — `handleTerminalStream`: watchdog goroutine
    closes the session when `r.Context()` is canceled (client disconnect) so
    the blocking `Read` unblocks and `Remove` runs promptly.

@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-[calc(100vh-7rem)] min-h-[24rem] flex-col gap-3">
+  <div class="flex h-[calc(100vh-7.25rem)] min-h-[24rem] flex-col gap-3">
     <div class="card flex shrink-0 flex-wrap items-center gap-2 p-3">
       <Icon name="terminal" :size="16" />
       <span class="text-sm">
@@ -13,7 +13,7 @@
     <p v-if="error" role="alert" class="card shrink-0 border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
 
     <div class="card min-h-0 flex-1 overflow-hidden p-0">
-      <div ref="termEl" class="h-full w-full bg-[#0b0f14]" />
+      <div ref="termEl" class="h-full w-full bg-[#0b0f14] p-2" />
     </div>
   </div>
 </template>
