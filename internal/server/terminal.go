@@ -97,6 +97,20 @@ func (s *Server) handleTerminalStream(w http.ResponseWriter, r *http.Request) {
 	// A terminal stream outlives the server-wide WriteTimeout.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 
+	// When the client disconnects (e.g. the browser opens a new session and
+	// closes this stream), r.Context is canceled, but the blocking Read below
+	// would not notice while the shell is idle. Close the session to unblock
+	// the read so cleanup happens promptly instead of leaking a shell.
+	watchdogDone := make(chan struct{})
+	defer close(watchdogDone)
+	go func() {
+		select {
+		case <-watchdogDone:
+		case <-r.Context().Done():
+			ts.Close()
+		}
+	}()
+
 	buf := make([]byte, 4096)
 	for {
 		n, err := ts.Read(buf)

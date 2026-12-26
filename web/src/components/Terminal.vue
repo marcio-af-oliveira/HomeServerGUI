@@ -1,6 +1,6 @@
 <template>
-  <div class="space-y-3">
-    <div class="card flex flex-wrap items-center gap-2 p-3">
+  <div class="flex h-[calc(100vh-7rem)] min-h-[24rem] flex-col gap-3">
+    <div class="card flex shrink-0 flex-wrap items-center gap-2 p-3">
       <Icon name="terminal" :size="16" />
       <span class="text-sm">
         Shell as <strong>{{ auth.user?.username ?? 'the signed-in user' }}</strong>
@@ -10,10 +10,10 @@
       </button>
     </div>
 
-    <p v-if="error" role="alert" class="card border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+    <p v-if="error" role="alert" class="card shrink-0 border-red-500/50 text-sm text-red-600 dark:text-red-400">{{ error }}</p>
 
-    <div class="card overflow-hidden p-0">
-      <div ref="termEl" class="h-[32rem] w-full bg-[#0b0f14]" />
+    <div class="card min-h-0 flex-1 overflow-hidden p-0">
+      <div ref="termEl" class="h-full w-full bg-[#0b0f14]" />
     </div>
   </div>
 </template>
@@ -43,6 +43,7 @@ let disposed = false
 
 async function start() {
   cleanupSession()
+  term.clear() // A new session starts on a blank screen, not appended to the old one.
   error.value = ''
   ended = false
   connecting.value = true

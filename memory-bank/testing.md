@@ -8,7 +8,9 @@ First tests landed with the terminal feature (2025-12-14):
   /dev/ptmx is unavailable).
 - `internal/server/terminal_test.go` — parseTerminalDim table, disabled
   feature 403, method 405, unauthenticated 401, invalid body 400, unknown
-  session 404 on all four terminal handlers.
+  session 404 on all four terminal handlers, plus
+  `TestTerminalStreamCleanupOnClientDisconnect` (PTY stream handler must
+  return and remove the session when the request context is canceled).
 Everything else is still untested; `make test` covers only these two packages.
 
 ## MANDATE — Non-Negotiable

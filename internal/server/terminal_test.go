@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/auth"
 	"github.com/marcio-af-oliveira/HomeServerGUI/internal/config"
+	"github.com/marcio-af-oliveira/HomeServerGUI/internal/terminal"
 )
 
 // terminalTestServer builds a Server suitable for handler-level tests.
@@ -114,6 +117,50 @@ func TestTerminalResizeValidation(t *testing.T) {
 	srv.handleTerminalResize(w, r)
 	if w.Code != http.StatusNotFound {
 		t.Errorf("unknown id: status = %d, want 404", w.Code)
+	}
+}
+
+// TestTerminalStreamCleanupOnClientDisconnect verifies that when the client
+// goes away (e.g. the browser opens a new terminal session and closes the
+// old SSE stream), the session is removed promptly even if the shell is idle
+// and produces no output.
+func TestTerminalStreamCleanupOnClientDisconnect(t *testing.T) {
+	if _, err := os.Stat("/dev/ptmx"); err != nil {
+		t.Skip("no PTY support in this environment")
+	}
+	srv := terminalTestServer(t)
+
+	acct := terminal.Account{Username: "tester", Shell: "/bin/sh", Home: "/"}
+	sess, err := srv.terminals.Create("someone", acct, 80, 24)
+	if err != nil {
+		t.Skipf("cannot open PTY: %v", err)
+	}
+	// Always release the session, including on test failure.
+	t.Cleanup(func() { srv.terminals.CloseAll() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := withSession(httptest.NewRequest(http.MethodGet, "/api/terminal/stream?id="+sess.ID, nil).WithContext(ctx), "someone")
+	w := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		srv.handleTerminalStream(w, r)
+		close(done)
+	}()
+
+	// Give the handler time to settle into its blocking read, then
+	// simulate the client disconnecting.
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream handler did not return after client disconnect")
+	}
+	if got := srv.terminals.Get(sess.ID, "someone"); got != nil {
+		t.Error("session must be removed after client disconnect")
 	}
 }
 
