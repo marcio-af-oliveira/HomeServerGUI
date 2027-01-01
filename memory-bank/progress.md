@@ -19,6 +19,8 @@
 - System: network info, reboot, shutdown, reboot-required indicator.
 - Terminal: interactive shell on a PTY as the signed-in user (SSE output +
   POST input/resize, xterm.js UI at /terminal), gated by features.terminal.
+- Files: Copy (recursive, symlink-preserving) and Move (cross-filesystem
+  fallback) with a destination-folder select in the Files UI.
 - Settings & branding: title, accent color, logo, dark mode; feature toggles.
 - Build: multi-arch release pipeline (Makefile + GitHub Actions, tag-driven).
 

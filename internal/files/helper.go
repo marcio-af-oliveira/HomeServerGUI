@@ -30,6 +30,7 @@ var opSpecs = map[string]struct{ args, paths int }{
 	"delete": {1, 1},
 	"rename": {2, 2},
 	"copy":   {2, 2},
+	"move":   {2, 2},
 	"chmod":  {2, 1},
 	"chown":  {3, 1},
 	"upload": {2, 1},
@@ -128,6 +129,8 @@ func runOp(args []string, stdin io.Reader, stdout io.Writer) error {
 		return m.Rename(rest[0], rest[1])
 	case "copy":
 		return m.Copy(rest[0], rest[1])
+	case "move":
+		return m.Move(rest[0], rest[1])
 	case "chmod":
 		return m.ChangeMode(rest[0], rest[1])
 	case "chown":

@@ -1,24 +1,24 @@
 # .clinerules — HomeServerGUI
 
 Mandatory rules for any model/agent working in this repository.
+**Priority: save context tokens. Every rule below exists to do that.**
 
-1. **Read before acting.** At the start of every task, read ONLY
-   `memory-bank/README.md` (index) and `memory-bank/activeContext.md` before any
-   other action. Then read only the memory-bank files needed for the task.
-2. **Minimal exploration.** Never explore the entire repository. Open only the
-   2 or 3 files directly related to the user's request. Never read
-   `node_modules/`, `vendor/`, `dist/`, `build/`, `package-lock.json`, or `go.sum`.
-3. **Consult conventions first.** Read `memory-bank/conventions.md` before
-   running any build or test command. Do not invent commands.
-4. **Test every change.** Every new feature or bugfix MUST include tests for
-   the changed behavior, and every bugfix MUST first add a failing regression
-   test. Run `make test` (Go) — and the frontend build/type-check for web
-   changes — before completing the task. Never claim done without a passing
-   test run. See `memory-bank/testing.md` for the matrix and rules.
-5. **Keep memory current.** Before completing any task that modifies code,
-   update `memory-bank/activeContext.md`: what changed, files touched, and
-   current state (started / debugging / testing / done). Update
-   `memory-bank/progress.md` and the other bank files when the change is a
-   milestone or corrects a recorded fact.
-6. **Be terse.** Keep responses and code comments direct and concise to save
-   context tokens. No filler prose, no restating the obvious.
+1. **Read first, read least.** At task start read ONLY `memory-bank/README.md`
+   (index) and `memory-bank/activeContext.md`. Then open only the 2–3 files
+   the request directly touches. Prefer `grep`/line ranges over full-file
+   reads; never paste file contents into chat — summarize.
+2. **Never read:** `node_modules/`, `vendor/`, `dist/`, `build/`,
+   `package-lock.json`, `go.sum`, `internal/server/webdist/`, or memory-bank
+   files beyond the ones needed for the current task.
+3. **Commands from the bank.** Check `memory-bank/conventions.md` before any
+   build/test command. Never invent commands.
+4. **Tests ride with every change.** Features and fixes ship with tests (a
+   fix starts with a failing regression test). Run `make test` — plus the
+   frontend build for web changes — before calling anything done. Never
+   claim done without a passing run. Details: `memory-bank/testing.md`.
+5. **Update memory on change.** Before completing any code task, update
+   `memory-bank/activeContext.md` (what changed, files touched, state).
+   Update `progress.md` on milestones; correct any bank file that contradicts
+   reality you just observed.
+6. **Be terse.** Short replies, no filler, no restating the obvious, minimal
+   code comments. Keep responses and comments direct to save context tokens.

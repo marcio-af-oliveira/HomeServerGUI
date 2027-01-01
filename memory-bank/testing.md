@@ -11,7 +11,11 @@ First tests landed with the terminal feature (2025-12-14):
   session 404 on all four terminal handlers, plus
   `TestTerminalStreamCleanupOnClientDisconnect` (PTY stream handler must
   return and remove the session when the request context is canceled).
-Everything else is still untested; `make test` covers only these two packages.
+- `internal/files/files_test.go` — copy content/mode preservation, recursive
+  directory copy with symlinks, move within a filesystem, move refusals,
+  and a real cross-device move via /dev/shm (skips when unavailable).
+Everything else is still untested; `make test` covers only `internal/terminal`,
+`internal/server`, and `internal/files`.
 
 ## MANDATE — Non-Negotiable
 1. **Every new feature or bugfix MUST include tests** covering the changed
@@ -43,6 +47,7 @@ Everything else is still untested; `make test` covers only these two packages.
 | Package / area | Tests required |
 |---|---|
 | `internal/terminal` | DONE (first real tests): passwd parsing, manager ownership, PTY echo integration test |
+| `internal/files` | DONE (copy/move): content+mode, recursive copy, symlinks, move refusals, cross-device move via /dev/shm |
 | `internal/config` | Load with missing file → defaults; port/`default_port` as string AND number; invalid JSON → error; Save round-trip |
 | `internal/auth` | `Verifier`: valid/invalid credentials, `AccountValid` after user change, username regexp, password length cap; `SessionManager`: create/get/expiry/remove; failed-login rate limiting (`failedLogins`/`blockedUntil`) |
 | `internal/server` | `authMiddleware`: protects `/api/*`, exempts `/api/auth/login` + `/api/branding` + `/ws` handling; `allow`/`privileged` 403 vs 200 by group; session cookie name slugging (incl. collision avoidance + legacy fallback); `writeError` JSON shape; SPA fallback serving |

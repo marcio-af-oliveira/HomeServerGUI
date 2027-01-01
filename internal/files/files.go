@@ -126,7 +126,8 @@ func (m *FileManager) Rename(oldPath, newPath string) error {
 	return os.Rename(src, dst)
 }
 
-// Copy copies a file from src to dst.
+// Copy copies a file or directory tree from src to dst. Symbolic links are
+// copied as links, never followed; file modes are preserved.
 func (m *FileManager) Copy(src, dst string) error {
 	srcPath, err := m.resolvePath(src, false)
 	if err != nil {
@@ -136,18 +137,93 @@ func (m *FileManager) Copy(src, dst string) error {
 	if err != nil {
 		return err
 	}
+	return copyPath(srcPath, dstPath)
+}
 
-	sf, err := os.Open(srcPath)
+// Move moves a file or directory from src to dst. It first tries an atomic
+// rename; when src and dst live on different filesystems it falls back to a
+// recursive copy followed by a delete of the source.
+func (m *FileManager) Move(src, dst string) error {
+	srcPath, err := m.resolvePath(src, true)
+	if err != nil {
+		return err
+	}
+	dstPath, err := m.resolvePath(dst, true)
+	if err != nil {
+		return err
+	}
+
+	srcClean := filepath.Clean(srcPath)
+	dstClean := filepath.Clean(dstPath)
+	if srcClean == dstClean {
+		return invalid("source and destination are the same")
+	}
+	// Moving a directory into itself would recurse forever.
+	if strings.HasPrefix(dstClean, srcClean+string(filepath.Separator)) {
+		return invalid("cannot move a directory into itself")
+	}
+
+	if err := os.Rename(srcClean, dstClean); err == nil {
+		return nil
+	}
+	// Cross-device rename fails with EXDEV; copy then delete covers it.
+	if err := copyPath(srcClean, dstClean); err != nil {
+		return err
+	}
+	return os.RemoveAll(srcClean)
+}
+
+// copyPath recursively copies one filesystem entry.
+func copyPath(src, dst string) error {
+	st, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case st.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	case st.IsDir():
+		if err := os.MkdirAll(dst, st.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copyPath(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		if !st.Mode().IsRegular() {
+			return invalid("%s is not a regular file or directory", src)
+		}
+		return copyFile(src, dst, st.Mode().Perm())
+	}
+}
+
+// copyFile copies one regular file, preserving its permission bits.
+func copyFile(src, dst string, mode os.FileMode) error {
+	sf, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer sf.Close()
 
-	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return err
 	}
-
-	df, err := os.Create(dstPath)
+	df, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}

@@ -122,6 +122,7 @@ func (s *Server) Start(addr string) error {
 	mux.HandleFunc("/api/files/delete", s.handleFilesDelete)
 	mux.HandleFunc("/api/files/rename", s.handleFilesRename)
 	mux.HandleFunc("/api/files/copy", s.handleFilesCopy)
+	mux.HandleFunc("/api/files/move", s.handleFilesMove)
 	mux.HandleFunc("/api/files/chmod", s.handleFilesChmod)
 	mux.HandleFunc("/api/files/chown", s.handleFilesChown)
 	mux.HandleFunc("/api/files/upload", s.handleFilesUpload)
@@ -1047,7 +1048,7 @@ func (s *Server) handleFilesRename(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
 }
 
-// handleFilesCopy copies a file.
+// handleFilesCopy copies a file or directory tree.
 func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
@@ -1066,6 +1067,32 @@ func (s *Server) handleFilesCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := actor.Run(r.Context(), "copy", req.Src, req.Dst); err != nil {
+		writeFileError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+}
+
+// handleFilesMove moves a file or directory, possibly across filesystems.
+func (s *Server) handleFilesMove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return
+	}
+
+	var req struct {
+		Src string `json:"src"`
+		Dst string `json:"dst"`
+	}
+	body, _ := io.ReadAll(r.Body)
+	json.Unmarshal(body, &req)
+
+	actor, ok := s.actorFor(w, r)
+	if !ok {
+		return
+	}
+	if err := actor.Run(r.Context(), "move", req.Src, req.Dst); err != nil {
 		writeFileError(w, err)
 		return
 	}

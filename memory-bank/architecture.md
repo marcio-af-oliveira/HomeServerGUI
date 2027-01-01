@@ -24,7 +24,7 @@ static Go binary serves an embedded Vue 3 SPA and talks directly to the host OS
 ## API Surface (all under `/api`, registered in `internal/server/server.go`)
 - auth: `/auth/login|logout|me` — branding: `/branding` — settings: `/settings`
 - metrics: `/metrics`, `/metrics/stream` (SSE)
-- files: `/files/browse|read|write|create|mkdir|delete|rename|copy|chmod|chown|upload|download|pinned...`
+- files: `/files/browse|read|write|create|mkdir|delete|rename|copy|move|chmod|chown|upload|download|pinned...` — copy is recursive, move works across filesystems
 - disks: `/disks`, `/disks/usage|fstab|mount|unmount|permissions|tools|partition/...` (mutating = `privileged()`)
 - packages: `/packages`, `/packages/search|status|updates|update|upgrade|clean`
 - docker: `/docker/info`, `/docker/containers`, `/containers/start|stop|restart|logs`

@@ -1,0 +1,22 @@
+# .clineignore — HomeServerGUI
+# Files Cline must never read or index (gitignore syntax).
+# Complements .clinerules; keeps heavy/generated content out of agent context.
+
+# Dependencies
+node_modules/
+vendor/
+
+# Build outputs, including the SPA embedded into the Go binary
+dist/
+build/
+internal/server/webdist/
+
+# Lockfiles and generated dependency metadata
+package-lock.json
+go.sum
+
+# Version control
+.git/
+
+# Editor/OS noise
+.DS_Store

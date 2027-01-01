@@ -115,6 +115,41 @@
       {{ error }}
     </p>
 
+    <div v-if="transfer" class="card space-y-3 border-primary/40">
+      <div class="flex items-center gap-2">
+        <Icon :name="transfer.mode === 'copy' ? 'copy' : 'move'" :size="16" class="text-primary" />
+        <h2 class="min-w-0 flex-1 truncate text-sm font-medium">
+          {{ transfer.mode === 'copy' ? 'Copy' : 'Move' }} "{{ transfer.item.name }}"
+        </h2>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="space-y-1 text-sm">
+          <span class="text-muted-foreground">Destination folder</span>
+          <select v-model="destChoice" class="field w-full">
+            <option v-for="opt in destOptions" :key="opt.path" :value="opt.path">
+              {{ opt.label }} — {{ opt.path }}
+            </option>
+            <option :value="CUSTOM_DEST">Custom path…</option>
+          </select>
+        </label>
+        <label v-if="destChoice === CUSTOM_DEST" class="space-y-1 text-sm">
+          <span class="text-muted-foreground">Absolute path</span>
+          <input v-model="customDest" class="field w-full font-mono" placeholder="/path/to/folder" spellcheck="false" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span class="text-muted-foreground">Name</span>
+          <input v-model="destName" class="field w-full font-mono" spellcheck="false" />
+        </label>
+      </div>
+      <p v-if="transferError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ transferError }}</p>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-primary" :disabled="transferBusy" @click="confirmTransfer">
+          {{ transferBusy ? 'Working…' : transfer.mode === 'copy' ? 'Copy' : 'Move' }}
+        </button>
+        <button type="button" class="btn" :disabled="transferBusy" @click="transfer = null">Cancel</button>
+      </div>
+    </div>
+
     <div class="card overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead class="border-b border-border text-muted-foreground">
@@ -182,6 +217,24 @@
                 >
                   <Icon name="download" :size="16" />
                 </a>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  :title="`Copy ${item.name}`"
+                  :aria-label="`Copy ${item.name}`"
+                  @click="openTransfer('copy', item)"
+                >
+                  <Icon name="copy" :size="16" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  :title="`Move ${item.name}`"
+                  :aria-label="`Move ${item.name}`"
+                  @click="openTransfer('move', item)"
+                >
+                  <Icon name="move" :size="16" />
+                </button>
                 <button
                   type="button"
                   class="icon-btn"
@@ -420,4 +473,71 @@ async function changePin(verb, path) {
 
 const unpin = (path) => changePin('remove', path)
 const togglePin = (path) => changePin(isPinned(path) ? 'remove' : 'add', path)
+
+// Copy/Move transfer dialog. `transfer` is null while browsing.
+const CUSTOM_DEST = '__custom__'
+const transfer = ref(null)
+const destChoice = ref('')
+const customDest = ref('')
+const destName = ref('')
+const transferBusy = ref(false)
+const transferError = ref('')
+
+// Destination folders offered in the select: where the user is, Home, Root,
+// and every pinned folder.
+const destOptions = computed(() => {
+  const seen = new Set()
+  const opts = []
+  const add = (label, path) => {
+    if (path && !seen.has(path)) {
+      seen.add(path)
+      opts.push({ label, path })
+    }
+  }
+  add('Current folder', currentPath.value)
+  if (home.value) add('Home', home.value)
+  add('Root', '/')
+  for (const p of pinned.value) add(`Pinned: ${pinLabel(p)}`, p)
+  return opts
+})
+
+function openTransfer(mode, item) {
+  transfer.value = { mode, item }
+  destChoice.value = currentPath.value
+  customDest.value = ''
+  destName.value = item.name
+  transferError.value = ''
+}
+
+async function confirmTransfer() {
+  const t = transfer.value
+  if (!t) return
+  const dir = destChoice.value === CUSTOM_DEST ? customDest.value.trim() : destChoice.value
+  const name = destName.value.trim()
+  if (!dir.startsWith('/')) {
+    transferError.value = 'The destination folder must be an absolute path.'
+    return
+  }
+  if (!name || name === '.' || name === '..' || name.includes('/')) {
+    transferError.value = 'The name cannot be empty or contain "/".'
+    return
+  }
+  const dst = join(dir, name)
+  if (dst === t.item.path) {
+    transferError.value = 'Source and destination are the same.'
+    return
+  }
+
+  transferBusy.value = true
+  transferError.value = ''
+  try {
+    await axios.post(`/api/files/${t.mode}`, { src: t.item.path, dst })
+    transfer.value = null
+    await load(currentPath.value)
+  } catch (e) {
+    transferError.value = errMsg(e, `Could not ${t.mode}.`)
+  } finally {
+    transferBusy.value = false
+  }
+}
 </script>
